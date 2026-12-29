@@ -10,6 +10,7 @@ const mac = process.platform === 'darwin';
 const linux = process.platform === 'linux';
 const pasta = mac || linux;
 const { Mounter, winfspInstalled, freeLetters, limparCacheAntigo, DEFAULT_MOUNT } = require(mac ? './mount-mac' : linux ? './mount-linux' : './mount');
+const { cleanDriveName } = require('./mount');
 const { lerChaveEmbutida } = require('./chave-api');
 const QRCode = require('qrcode');
 const { importarConversas, mesclarIndices, migrarCategorias, reconciliarMensagensPrincipal } = require('./sync');
@@ -94,6 +95,7 @@ class Engine {
       letter: this.config.letter || 'T',
       platform: process.platform,
       mountPoint: this.config.mountPoint || (pasta ? DEFAULT_MOUNT : null),
+      driveName: cleanDriveName(this.config.driveName),
       cacheSizeGB: this.config.cacheSizeGB || 10,
       modoEnvio: this.config.modoEnvio === 'cache' ? 'cache' : 'direto',
       pastaCache: this._pastaCache(),
@@ -697,7 +699,7 @@ class Engine {
       const alvo = letter || this.config.mountPoint || DEFAULT_MOUNT;
       this.config.mountPoint = alvo;
       this.saveConfig(this.config);
-      r = await this.mounter.mount({ mountPoint: alvo, port: this.server.port, token: this.token, label: 'Tele2Drive', cacheSizeGB: this.config.cacheSizeGB, comCache: this.config.modoEnvio === 'cache' });
+      r = await this.mounter.mount({ mountPoint: alvo, port: this.server.port, token: this.token, label: cleanDriveName(this.config.driveName), cacheSizeGB: this.config.cacheSizeGB, comCache: this.config.modoEnvio === 'cache' });
     } else {
       if (letter) { this.config.letter = letter; this.saveConfig(this.config); }
       else {
@@ -706,7 +708,7 @@ class Engine {
         const pref = this.config.letter || 'T';
         if (!livres.includes(pref) && livres.length) { this.config.letter = livres.includes('T') ? 'T' : livres[livres.length - 1]; this.saveConfig(this.config); }
       }
-      r = await this.mounter.mount({ letter: this.config.letter || 'T', port: this.server.port, token: this.token, label: 'Tele2Drive', cacheSizeGB: this.config.cacheSizeGB, comCache: this.config.modoEnvio === 'cache' });
+      r = await this.mounter.mount({ letter: this.config.letter || 'T', port: this.server.port, token: this.token, label: cleanDriveName(this.config.driveName), cacheSizeGB: this.config.cacheSizeGB, comCache: this.config.modoEnvio === 'cache' });
     }
     this.status = 'montado';
     if ((r.mode === 'rclone' || r.mode === 'nfs') && this.config.miniaturas !== false) this.miniaturas.iniciar();
@@ -760,6 +762,16 @@ class Engine {
     if (!ligado) this.miniaturas.parar();
     else if (this.mounter.mode === 'rclone' || this.mounter.mode === 'nfs') this.miniaturas.iniciar(2000);
     this._emit();
+  }
+
+  /** Sets the drive's name in File Explorer. Returns true if the drive must be remounted. */
+  setDriveName(name) {
+    const novo = cleanDriveName(name);
+    if (cleanDriveName(this.config.driveName) === novo) return false;
+    this.config.driveName = novo;
+    this.saveConfig(this.config);
+    this._emit();
+    return !!this.mounter.letter && this.mounter.mode === 'rclone';
   }
 
   setCacheSize(gb) {
