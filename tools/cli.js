@@ -7,6 +7,7 @@
 //   node tools/cli.js prune --all --apply               — same, but the keep list is dropped on purpose
 //   node tools/cli.js peek [--id ID] [--limit N]        — show recent messages of a storage
 //   node tools/cli.js drop --ids ID[,ID] --apply        — delete exactly the listed channels
+//   node tools/cli.js fsck [--limit N]                  — index vs channels: holes and orphans
 // Options: --data DIR (defaults to the app data dir), --api '{"apiId":...,"apiHash":...}'
 // (needed only when the build has no embedded key in chave-api.dat).
 //
@@ -75,7 +76,7 @@ async function collectionChannels(client) {
 }
 
 function usage() {
-  console.log('usage: cli.js storages | prune --keep ID[,ID] | prune --all [--apply] | drop --ids ID[,ID] --apply |'
+  console.log('usage: cli.js storages | prune --keep ID[,ID] | prune --all [--apply] | drop --ids ID[,ID] --apply | fsck [--limit N] |'
     + ' peek [--id ID] [--limit N] [--data DIR] [--api JSON]');
 }
 
@@ -133,6 +134,37 @@ async function main() {
         const doc = m.file && m.file.name ? m.file.name : (m.media && m.media._ === 'messageMediaDocument' ? 'doc' : (m.text ? JSON.stringify(String(m.text).slice(0, 40)) : '-'));
         console.log('   ', m.id, doc, m.date ? (m.date instanceof Date ? m.date.toISOString() : new Date(Number(m.date) * 1000).toISOString()) : '');
       }
+    }
+  } else if (cmd === 'fsck') {
+    // index vs channels: holes (parts the index references but Telegram no longer has)
+    // and orphans (channel messages no index node references)
+    const idx = JSON.parse(fs.readFileSync(path.join(dir, 'indice.json'), 'utf8'));
+    const refs = new Map(); // chatId -> Map(msgId -> path)
+    for (const n of idx.nodes || []) {
+      for (const pt of n.parts || []) {
+        const cid = pt.chat && String(pt.chat.id);
+        if (!cid) continue;
+        if (!refs.has(cid)) refs.set(cid, new Map());
+        refs.get(cid).set(pt.msgId, n.path);
+      }
+    }
+    let cfgUlt = 0;
+    try { cfgUlt = JSON.parse(fs.readFileSync(path.join(dir, 'config.json'), 'utf8')).lastBackupMsgId || 0; } catch {}
+    const lim = Number(optVal('--limit')) || 100000;
+    for (const c of channels) {
+      const meus = refs.get(c.id) || new Map();
+      const ids = new Set(); const neMedia = [];
+      let total = 0;
+      for await (const m of client.iterMessages(new Api.InputChannel({ channelId: bigInt(c.id), accessHash: bigInt(c.hash || 0) }), { limit: lim })) {
+        total++; ids.add(m.id);
+        if (!m.media && m.id !== cfgUlt) neMedia.push(m.id); // service notices: not counted as orphans
+      }
+      const buracos = [...meus].filter(([id]) => !ids.has(id));
+      const orfaos = [...ids].filter((id) => !meus.has(id) && !neMedia.includes(id));
+      console.log(c.id, c.title, `— on Telegram ${total}, in index ${meus.size}` + (cfgUlt ? ` (index snapshot #${cfgUlt})` : ''));
+      if (buracos.length) console.log('   HOLES:', buracos.slice(0, 20).map(([id, p]) => `${p}#${id}`).join(', ') + (buracos.length > 20 ? ` …and ${buracos.length - 20} more` : ''));
+      if (orfaos.length) console.log('   ORPHANS:', orfaos.slice(0, 30).join(',') + (orfaos.length > 30 ? ` …and ${orfaos.length - 30} more` : ''));
+      if (neMedia.length) console.log('   no attachment (service messages):', neMedia.slice(0, 10).join(','));
     }
   } else {
     usage();
