@@ -202,10 +202,13 @@ async function limparCacheAntigo(cacheDir, manter) {
 }
 
 class Mounter {
-  constructor({ rclonePath, cacheDir, log }) {
+  constructor({ rclonePath, cacheDir, log, timeoutMs }) {
     this.rclonePath = rclonePath;
     this.cacheDir = cacheDir;
     this.log = log || (() => {});
+    // At login on a cold boot the 85 MB rclone.exe can take well over 30 s to start
+    // (mechanical disk + antivirus scan), so wait up to 2 minutes before giving up.
+    this.mountTimeoutMs = timeoutMs || 120000;
     this.proc = null;
     this.mode = null;
     this.letter = null;
@@ -281,14 +284,17 @@ class Mounter {
     proc.stdout.on('data', onData);
     proc.stderr.on('data', onData);
     let exited = false;
+    let spawnErr = null;
+    proc.on('error', (e) => { spawnErr = e; exited = true; this.log('rclone failed to start:', e.message); });
     proc.on('exit', (code) => { exited = true; this.log('rclone exited with code', code); if (this.proc === proc) { this.proc = null; this.mode = null; this.letter = null; this.rc = null; if (this.onUnexpectedExit) this.onUnexpectedExit(code); } });
-    for (let i = 0; i < 60; i++) {
-      if (exited) throw new Error('rclone could not mount: ' + lastErr);
+    const deadline = Date.now() + this.mountTimeoutMs;
+    while (Date.now() < deadline) {
+      if (exited) throw new Error('rclone could not mount: ' + (spawnErr ? spawnErr.message : lastErr));
       if (await driveExists(letter)) { this.mode = 'rclone'; this.letter = letter; return { mode: 'rclone', letter }; }
       await sleep(500);
     }
     this.unmount();
-    throw new Error('Timed out waiting for the drive to appear. ' + lastErr);
+    throw new Error(`Timed out waiting for the drive to appear after ${Math.round(this.mountTimeoutMs / 1000)}s. ${lastErr}`.trim());
   }
 
   _run(cmd, args) {

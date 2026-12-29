@@ -152,7 +152,7 @@ function updateTray(state) {
   tray.setToolTip(m ? `Tele2Drive — drive ${m.letter}: mounted` : 'Tele2Drive');
   tray.setContextMenu(Menu.buildFromTemplate([
     { label: 'Open Tele2Drive', click: () => { win.show(); win.focus(); } },
-    m ? { label: `Open drive ${m.letter}:`, click: () => shell.openPath(`${m.letter}:\\`) } : { label: 'Mount drive', enabled: state && state.status === 'conectado', click: () => doMount() },
+    m ? { label: `Open drive ${m.letter}:`, click: () => shell.openPath(`${m.letter}:\\`) } : { label: 'Mount drive', enabled: state && state.status === 'conectado', click: () => doMount().catch(() => {}) },
     m ? { label: 'Unmount', click: () => engine.unmount() } : { type: 'separator' },
     { type: 'separator' },
     { label: 'Quit', click: () => quitApp() },
@@ -180,7 +180,15 @@ function instalarWinfsp() {
   return instalandoWinfsp;
 }
 
-async function doMount(letter) {
+let montando = null;
+function doMount(letter) {
+  // One mount at a time: the tray, the UI button and the automatic mount can ask together.
+  if (montando) return montando;
+  montando = _doMount(letter).finally(() => { montando = null; });
+  return montando;
+}
+
+async function _doMount(letter) {
   if (engine.mounter.letter) return engine.state();
   // primeira montagem sem WinFsp: instala sozinho (uma vez; depois só pelo botão)
   if (!winfspInstalled() && !config.winfspPerguntado) {
@@ -189,6 +197,31 @@ async function doMount(letter) {
   }
   try { return await engine.mount(letter); }
   catch (e) { engine.log('Error mounting:', e.message); throw e; }
+}
+
+// No boot, rclone can take longer than the old 30 s timeout to come up. Retry a few times
+// before giving up, and tell the user (tray balloon) instead of failing silently.
+const AUTO_MOUNT_TENTATIVAS = 3;
+async function autoMount() {
+  for (let i = 1; i <= AUTO_MOUNT_TENTATIVAS; i++) {
+    if (config.autoMount === false || engine.mounter.letter || engine.status === 'desconectado') return;
+    try {
+      await doMount();
+      await engine.refreshLetters();
+      return;
+    } catch (e) {
+      if (i === AUTO_MOUNT_TENTATIVAS) {
+        engine.log(`Automatic mount failed after ${i} attempts: ${e.message}`);
+        if (tray && tray.displayBalloon) {
+          tray.displayBalloon({ title: 'Tele2Drive', content: `Could not mount drive ${config.letter || 'T'}:. Open Tele2Drive and click Mount.`, iconType: 'warning' });
+        }
+        return;
+      }
+      const espera = i === 1 ? 5 : 15;
+      engine.log(`Mount attempt ${i} failed (${e.message}). Retrying in ${espera}s...`);
+      await new Promise((r) => setTimeout(r, espera * 1000));
+    }
+  }
 }
 
 async function quitApp() {
@@ -212,7 +245,7 @@ app.whenReady().then(async () => {
     onState: (s) => { send('estado', s); updateTray(s); },
   });
   // depois de qualquer login (QR, telefone ou reconexão) monta a unidade sozinho
-  engine.onLoggedIn = () => { if (config.autoMount !== false) doMount().then(() => engine.refreshLetters()).catch(() => {}); };
+  engine.onLoggedIn = () => { if (config.autoMount !== false) autoMount(); };
   createWindow();
   tray = new Tray(nativeImage.createFromPath(iconPath));
   tray.on('click', () => { win.show(); win.focus(); });
