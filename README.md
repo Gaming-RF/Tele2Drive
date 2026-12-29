@@ -97,7 +97,9 @@ Windows Explorer ──► T: (WinFsp + rclone; direct upload, no disk cache)
 ```
 
 - Every file becomes a message (document) in the private channel; anything above 1.9 GB is split
-  into parts.
+  into parts (1900 MiB each) and joined again automatically when you open it from the drive on the
+  PC. On the phone those parts show up as separate files and only part 1 may play — open big files
+  from the drive on the PC. Keep the original until the file leaves the Transfers list.
 - **Streaming upload:** the bytes Windows copies are sent to Telegram in 512 KB chunks, several at
   a time, with no temporary file. A file only enters the index after Telegram confirms it.
 - **Encryption (optional):** AES-256-CTR per file with a random master key. The index only holds

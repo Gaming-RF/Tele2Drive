@@ -100,6 +100,21 @@ function saveConfig(cfg) {
   fs.writeFileSync(tmp, txt);
   fs.renameSync(tmp, configFile);
   try { fs.writeFileSync(configFile + '.bak', txt); } catch {}
+  registrarPastaCache(cfg);
+}
+
+// Uninstall cleanup support: the NSIS uninstaller reads dados\pasta-cache.txt and only removes a
+// custom cache folder that carries our marker file (so a stray path in config can't wipe a drive).
+function registrarPastaCache(cfg) {
+  try {
+    const f = path.join(dataDir, 'pasta-cache.txt');
+    const p = cfg && cfg.pastaCache ? String(cfg.pastaCache) : '';
+    if (!p) { try { fs.rmSync(f, { force: true }); } catch {} return; }
+    fs.mkdirSync(p, { recursive: true });
+    const mk = path.join(p, '.tele2drive-cache');
+    if (!fs.existsSync(mk)) fs.writeFileSync(mk, 'Tele2Drive cache folder\n');
+    fs.writeFileSync(f, p); // no trailing newline: NSIS FileRead gets the whole path
+  } catch { /* uninstall helper only; never break saving */ }
 }
 
 let win = null;
@@ -238,6 +253,7 @@ async function quitApp() {
 app.whenReady().then(async () => {
   app.setAppUserModelId('com.dimzfrantic.tele2drive');
   config = loadConfig();
+  registrarPastaCache(config);
   engine = new Engine({
     dataDir, rclonePath, config,
     saveConfig: (c) => { config = c; saveConfig(c); },
@@ -291,6 +307,7 @@ ipcMain.handle('qrCancelar', wrap(() => engine.cancelQr()));
 ipcMain.handle('pararReconexao', wrap(() => engine.pararReconexao()));
 ipcMain.handle('limparPrevias', wrap(() => engine.limparPrevias()));
 ipcMain.handle('cancelarTransferencia', wrap((id) => engine.cancelarTransferencia(id)));
+ipcMain.handle('descartarFalha', wrap((id) => engine.descartarFalha(id)));
 ipcMain.handle('montar', wrap((letter) => doMount(letter)));
 ipcMain.handle('desmontar', wrap(() => engine.unmount()));
 ipcMain.handle('instalarWinfsp', wrap(async () => {

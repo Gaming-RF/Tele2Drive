@@ -118,14 +118,17 @@ function render(s) {
     at.innerHTML = '';
     for (const a of s.activity) {
       const pct = a.total ? Math.min(100, (a.done / a.total) * 100) : 0;
+      const falhou = a.type === 'falhou';
       const el = document.createElement('div');
-      el.className = 'item';
-      el.innerHTML = `<span class="tipo"></span><span class="nome"></span><span class="medida"></span>${a.cancelavel ? '<button class="sec cancelar">Cancel</button>' : '<span></span>'}<div class="barra"><i style="width:${pct.toFixed(1)}%"></i></div>`;
-      el.children[0].textContent = a.type;
+      el.className = 'item' + (falhou ? ' falhou' : '');
+      el.innerHTML = `<span class="tipo"></span><span class="nome"></span><span class="medida"></span>${a.cancelavel ? '<button class="sec cancelar">Cancel</button>' : a.descartavel ? '<button class="sec cancelar">Dismiss</button>' : '<span></span>'}<div class="barra"><i style="width:${pct.toFixed(1)}%"></i></div>`;
+      el.children[0].textContent = falhou ? 'failed' : a.type;
       el.children[1].textContent = a.name;
-      el.children[2].textContent = a.total ? `${fmt(a.done)} / ${fmt(a.total)}` : fmt(a.done);
+      el.children[1].title = a.name;
+      el.children[2].textContent = falhou ? (a.error || 'Upload failed') : (a.total ? `${fmt(a.done)} / ${fmt(a.total)}` : fmt(a.done));
+      if (falhou) el.children[2].title = a.error || 'Upload failed';
       const bt = el.querySelector('.cancelar');
-      if (bt) bt.onclick = () => chamar(null, 'cancelarTransferencia', a.id);
+      if (bt) bt.onclick = () => chamar(null, a.descartavel ? 'descartarFalha' : 'cancelarTransferencia', a.id);
       at.appendChild(el);
     }
   }

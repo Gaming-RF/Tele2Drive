@@ -27,18 +27,21 @@ class DriveServer {
    * @param {object} o.storage  backend com uploadFile/readRange/deleteMessages
    * @param {string} [o.tmpDir] (não usado: o envio é direto, sem arquivo temporário)
    * @param {string} [o.token]  token Bearer exigido (rclone envia)
+   * @param {number} [o.partSize] tamanho máximo de cada parte (padrão PART_SIZE; usado nos testes)
    */
-  constructor({ index, storage, tmpDir, token, log, onActivity, ganchos }) {
+  constructor({ index, storage, tmpDir, token, log, onActivity, ganchos, partSize }) {
     this.index = index;
     this.ganchos = ganchos || {}; // canalPara, aoCriarPasta, aoMover, antesDeApagar (pastas = canais)
     this.storage = storage;
     this.token = token || null;
     this.log = log || (() => {});
     this.onActivity = onActivity || (() => {});
+    this.partSize = Math.max(1, Number(partSize) || PART_SIZE);
     this.server = null;
     this.port = 0;
     this.carenciaApagar = 2 * 60 * 1000; // versão antiga de um arquivo substituído: apaga depois de 2 min
     this.active = new Map(); // id -> {type, name, done, total}
+    this.falhas = new Map(); // id -> {id, name, total, done, error, at} (uploads that failed, shown in Transfers)
     // Direct mode: after the user cancels from the app, rclone retries the same PUT. Remember the
     // path briefly so the retry is refused (403, not retried) instead of quietly uploading the file.
     this.cancelados = new Map(); // path -> expiry (ms)
@@ -56,7 +59,20 @@ class DriveServer {
     });
   }
 
-  close() { return new Promise((r) => (this.server ? this.server.close(() => r()) : r())); }
+  close() {
+    return new Promise((resolve) => {
+      const s = this.server;
+      if (!s) return resolve();
+      this.server = null;
+      let done = false;
+      const fim = () => { if (!done) { done = true; clearTimeout(t); resolve(); } };
+      // A client that gave up mid-upload can leave a half-open socket behind; never let that
+      // block quitting the app (or a test) forever.
+      const t = setTimeout(() => { try { if (typeof s.closeAllConnections === 'function') s.closeAllConnections(); } catch {} fim(); }, 1500);
+      try { if (typeof s.closeIdleConnections === 'function') s.closeIdleConnections(); } catch {}
+      try { s.close(fim); } catch { fim(); }
+    });
+  }
 
   _fail(res, e) {
     if (e && e.cancelado) {
@@ -71,6 +87,27 @@ class DriveServer {
     if (res.destroyed || res.writableEnded) return;
     if (!res.headersSent) { res.writeHead(code, { 'Content-Type': 'text/plain; charset=utf-8' }); }
     res.end(String(e.message || e));
+  }
+
+  /** Keeps a failed upload visible in the Transfers card until the user dismisses it or copies the file again. */
+  _registrarFalha(p, total, done, error) {
+    const name = baseOf(p);
+    const id = crypto.randomBytes(4).toString('hex');
+    this.falhas.set(id, { id, name, total: total || 0, done: done || 0, error: String(error || 'Upload failed').slice(0, 300), at: Date.now() });
+    while (this.falhas.size > 20) this.falhas.delete(this.falhas.keys().next().value);
+    this.onActivity();
+  }
+
+  falhasLista() {
+    const limite = Date.now() - 24 * 60 * 60 * 1000;
+    for (const [id, f] of this.falhas) if (f.at < limite) this.falhas.delete(id);
+    return [...this.falhas.values()].sort((a, b) => b.at - a.at);
+  }
+
+  descartarFalha(id) {
+    const ok = this.falhas.delete(id);
+    if (ok) this.onActivity();
+    return ok;
   }
 
   _track(type, name, total) {
@@ -267,12 +304,15 @@ class DriveServer {
     const name = baseOf(p);
     const cl = req.headers['content-length'];
     const total = cl !== undefined && /^\d+$/.test(cl) ? Number(cl) : null;
-    const nPartes = total !== null ? Math.max(1, Math.ceil(total / PART_SIZE)) : null;
+    const nPartes = total !== null ? Math.max(1, Math.ceil(total / this.partSize)) : null;
     const chave = this.ganchos.chaveCifra ? this.ganchos.chaveCifra() : null;
+    // A new copy of a file that failed before: drop the old failure entry from Transfers.
+    for (const [fid, f] of this.falhas) if (f.name === name) this.falhas.delete(fid);
     const parts = [];
     const t = this._track('enviando', name, total || 0);
     t.path = p;
     let ref = null, envio = null, noEnvio = 0, enviadoAntes = 0;
+    let parteInicio = 0;
     let fim = false, cancelado = false, canceladoUsuario = false;
     // Cancel from the Transfers card in the app: stop sending, drop the parts already finalized and
     // close the request so the copy client (rclone/Windows) fails right away instead of waiting.
@@ -286,11 +326,12 @@ class DriveServer {
       ref = this.ganchos.canalPara ? await this.ganchos.canalPara(p) : null;
       const abrir = () => {
         const i = parts.length;
-        const tam = total !== null ? Math.min(PART_SIZE, total - i * PART_SIZE) : null;
+        const tam = total !== null ? Math.min(this.partSize, total - i * this.partSize) : null;
         const multi = nPartes === null ? null : nPartes > 1;
         const nomeTg = chave ? `${crypto.randomBytes(8).toString('hex')}.tdc` : (multi || (multi === null && i > 0) ? `${name}.parte${String(i + 1).padStart(3, '0')}` : name);
         envio = this.storage.novoEnvio({ nome: nomeTg, tamanho: tam, ref, cifrar: chave, onProgress: (n) => { t.done = enviadoAntes + n; if (Date.now() - (t.aviso || 0) > 1000) { t.aviso = Date.now(); this.onActivity(); } } });
         noEnvio = 0;
+        parteInicio = Date.now();
       };
       const fechar = async () => {
         const i = parts.length;
@@ -301,6 +342,10 @@ class DriveServer {
         if (r.cx) x.cx = r.cx;
         parts.push(x);
         envio = null;
+        if ((nPartes || 0) > 1 || i > 0) {
+          const seg = Math.max((Date.now() - parteInicio) / 1000, 0.1);
+          this.log(`Sent part ${i + 1}${nPartes ? '/' + nPartes : ''} of ${p} (${(r.size / 1048576).toFixed(1)} MB in ${Math.round(seg)} s)`);
+        }
       };
       req.on('aborted', () => { fim = true; });
       // Some resets fire 'close' without 'aborted'; req.complete tells a fully received body apart.
@@ -309,11 +354,11 @@ class DriveServer {
         if (fim) break;
         while (chunk.length) {
           if (!envio) abrir();
-          const take = Math.min(chunk.length, PART_SIZE - noEnvio);
+          const take = Math.min(chunk.length, this.partSize - noEnvio);
           await envio.escrever(chunk.subarray(0, take));
           noEnvio += take;
           chunk = chunk.subarray(take);
-          if (noEnvio >= PART_SIZE) await fechar();
+          if (noEnvio >= this.partSize) await fechar();
         }
       }
       if (fim || req.aborted) { const e = new Error('Upload cancelled'); e.cancelado = true; throw e; }
@@ -321,7 +366,9 @@ class DriveServer {
       const recebido = parts.reduce((a, x) => a + x.size, 0);
       if (total !== null && recebido !== total) throw new Error(`Incomplete upload (${recebido} of ${total} bytes)`);
     } catch (e) {
-      if (cancelado || fim) e.cancelado = true;
+      // Only an explicit user cancel counts as cancelled. A socket that closes after a real
+      // failure (client gives up, request destroyed) must still be reported as a failed upload.
+      if (cancelado) e.cancelado = true;
       if (envio) envio.cancelar();
       // desfaz o que já subiu
       if (parts.length) this.storage.deleteMessages(parts.map((x) => x.msgId), ref).catch(() => {});
@@ -332,6 +379,11 @@ class DriveServer {
         this.cancelados.set(p, agora + this.carenciaCancelado);
       }
       if (e.cancelado) this.log('Upload cancelled:', p);
+      else {
+        const onde = parts.length ? ` (after part ${parts.length}${nPartes ? '/' + nPartes : ''})` : '';
+        this.log(`Upload failed: ${p}${onde}: ${e.message}`);
+        this._registrarFalha(p, total, enviadoAntes, e.message);
+      }
       throw e;
     }
     this._untrack(t);

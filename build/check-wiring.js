@@ -32,6 +32,8 @@ const checks = {
   'ipc cancelarTransferencia': /ipcMain\.handle\('cancelarTransferencia'/.test(main),
   'preload exposes cancel fn': /cancelarTransferencia:/.test(preload),
   'stub-preload knows cancel fn': stub.includes('cancelarTransferencia'),
+  'preload exposes dismiss failure fn': /descartarFalha:/.test(preload) && stub.includes('descartarFalha'),
+  'ipc descartarFalha': /ipcMain\.handle\('descartarFalha'/.test(main),
   'preload exposes update fns': ['verificarAtualizacao:', 'ignorarAtualizacao:', 'abrirAtualizacao:']
     .every((k) => preload.includes(k)),
   'stub-preload knows update fns': ['verificarAtualizacao', 'ignorarAtualizacao', 'abrirAtualizacao']

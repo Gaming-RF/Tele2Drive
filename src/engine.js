@@ -118,7 +118,21 @@ class Engine {
       if (q.uploading || emVoo.has('/' + q.name)) continue;
       lista.push({ id: `rc:${q.name}`, type: 'enviando', name: q.name, done: 0, total: q.size, cancelavel: true });
     }
+    // Uploads that failed: stay visible with the error until dismissed or copied again.
+    if (typeof this.server.falhasLista === 'function') {
+      for (const f of this.server.falhasLista()) {
+        lista.push({ id: `falha:${f.id}`, type: 'falhou', name: f.name, done: f.done, total: f.total, error: f.error, cancelavel: false, descartavel: true });
+      }
+    }
     return lista;
+  }
+
+  /** Removes a failed upload entry from the Transfers card. */
+  descartarFalha(id) {
+    const fid = String(id || '').replace(/^falha:/, '');
+    const ok = !!(this.server && typeof this.server.descartarFalha === 'function' && this.server.descartarFalha(fid));
+    this._emit();
+    return ok;
   }
 
   /** Cancels an upload shown in the Transfers card (direct upload, or a file queued in rclone's cache). */

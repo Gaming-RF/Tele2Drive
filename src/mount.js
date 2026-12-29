@@ -269,6 +269,7 @@ class Mounter {
       rc = { url: `http://127.0.0.1:${rcPort}`, auth: 'Basic ' + Buffer.from(`${rcUser}:${rcPass}`).toString('base64') };
     }
     this.log('Mounting with rclone at', `${letter}:`, comCache ? '(with disk cache)' : '(direct upload, no disk cache)');
+    const startedAt = Date.now();
     const proc = spawn(this.rclonePath, args, {
       windowsHide: true,
       stdio: ['ignore', 'pipe', 'pipe'],
@@ -290,7 +291,11 @@ class Mounter {
     const deadline = Date.now() + this.mountTimeoutMs;
     while (Date.now() < deadline) {
       if (exited) throw new Error('rclone could not mount: ' + (spawnErr ? spawnErr.message : lastErr));
-      if (await driveExists(letter)) { this.mode = 'rclone'; this.letter = letter; return { mode: 'rclone', letter }; }
+      if (await driveExists(letter)) {
+        this.mode = 'rclone'; this.letter = letter;
+        this.log(`rclone ready in ${((Date.now() - startedAt) / 1000).toFixed(1)} s`);
+        return { mode: 'rclone', letter };
+      }
       await sleep(500);
     }
     this.unmount();
