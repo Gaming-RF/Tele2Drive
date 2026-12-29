@@ -53,6 +53,10 @@ from [my.telegram.org](https://my.telegram.org) (*API development tools*) — se
 Requirements: Windows 10 or 11 (64-bit) and a Telegram account. If Windows shows "Windows protected
 your PC", click **More info › Run anyway** (the program has no paid code-signing certificate).
 
+macOS on Apple Silicon can mount the same drive as a Finder folder. Build it with `npm run dist:mac` after placing the macOS rclone binary at `vendor/rclone`. The Mac build is unsigned: on first open, allow it once in System Settings › Privacy & Security. macFUSE is not required.
+
+Linux can mount the same drive as a folder, usually `~/Tele2Drive`. Build it with `npm run dist:linux` after placing the Linux rclone binary at `vendor/rclone`. FUSE must be available (`fuse3` on current Mint and Ubuntu).
+
 ## Features
 
 - **Easy sign-in:** QR code (default) or phone number, with two-step verification support.
@@ -60,9 +64,10 @@ your PC", click **More info › Run anyway** (the program has no paid code-signi
   retrying instead of losing the session.
 - **Drive in File Explorer:** drive letter of your choice, mounted automatically.
 - **Direct upload, no filling up C:** files copied to the drive go straight to Telegram with no
-  temporary copy and no disk cache. It can be slower, but it uses no local space. If you prefer
-  the fast copy (and direct editing of files), turn on **Options › Cache on disk** and pick the
-  cache size and folder, including on another disk.
+  temporary copy. A short local cache is used only when a program opens a file for reading and
+  writing. It can be slower, but it uses almost no local space. If you prefer the fast copy (and
+  direct editing of files), turn on **Options › Cache on disk** and pick the cache size and
+  folder, including on another disk.
 - **Optional encryption:** enable it in Options and every file is encrypted on your PC (AES-256)
   before it goes to Telegram. Only a scrambled file with a random name remains there — nobody can
   open it, not even Telegram itself. It only opens through Tele2Drive, with your account and your
