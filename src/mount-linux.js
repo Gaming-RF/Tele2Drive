@@ -12,6 +12,24 @@ const DEFAULT_MOUNT = path.join(os.homedir(), 'Tele2Drive');
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+function findInPath(bin) {
+  const dirs = (process.env.PATH || '').split(path.delimiter).filter(Boolean);
+  for (const d of dirs) {
+    const full = path.join(d, bin);
+    try {
+      if (fs.statSync(full).isFile()) {
+        fs.accessSync(full, fs.constants.X_OK);
+        return full;
+      }
+    } catch {}
+  }
+  return null;
+}
+
+function findFusermount() {
+  return findInPath('fusermount3') || findInPath('fusermount');
+}
+
 function run(cmd, args, opts = {}) {
   return new Promise((resolve) => {
     execFile(cmd, args, { timeout: opts.timeout || 15000, ...opts }, (err, stdout, stderr) => {
@@ -116,11 +134,18 @@ class Mounter {
     return p;
   }
 
-  hasRclone() { return fs.existsSync(this.rclonePath); }
+  _resolveRclone() {
+    if (this.rclonePath && fs.existsSync(this.rclonePath)) return this.rclonePath;
+    return findInPath('rclone');
+  }
+
+  hasRclone() { return !!this._resolveRclone(); }
 
   async mount({ mountPoint, letter, port, token, label, cacheSizeGB, comCache }) {
     const alvo = path.resolve(String(mountPoint || letter || DEFAULT_MOUNT));
-    if (await isMounted(alvo)) {
+    let staleEnol = false;
+    try { await fs.promises.lstat(alvo); } catch (e) { staleEnol = e.code === 'ENOTCONN'; }
+    if (staleEnol || await isMounted(alvo)) {
       this.log('Stale mount found at', alvo, '— unmounting first.');
       await this._forceUnmount(alvo);
     }
@@ -128,11 +153,17 @@ class Mounter {
     if (!(await dirIsEmpty(alvo))) {
       throw new Error(`The folder ${alvo} is not empty. Move those files away or pick another mount folder.`);
     }
-    if (!this.hasRclone()) throw new Error('rclone is missing. Put the Linux binary at vendor/rclone.');
-    return this._mountFuse({ mountPoint: alvo, port, token, label, cacheSizeGB, comCache });
+    if (!winfspInstalled()) {
+      throw new Error('FUSE is not available (/dev/fuse or fusermount3/fusermount missing). Install fuse3 (e.g. sudo apt install fuse3).');
+    }
+    const rcloneBin = this._resolveRclone();
+    if (!rcloneBin) {
+      throw new Error('rclone is missing. Install rclone or run "node build/fetch-rclone-linux.js" to put it at vendor/rclone.');
+    }
+    return this._mountFuse({ mountPoint: alvo, rcloneBin, port, token, label, cacheSizeGB, comCache });
   }
 
-  async _mountFuse({ mountPoint, port, token, label, cacheSizeGB, comCache }) {
+  async _mountFuse({ mountPoint, rcloneBin, port, token, label, cacheSizeGB, comCache }) {
     fs.mkdirSync(this.cacheDir, { recursive: true });
     const tmpRclone = path.join(this.cacheDir, 'tmp');
     fs.mkdirSync(tmpRclone, { recursive: true });
@@ -167,7 +198,7 @@ class Mounter {
       rc = { url: `http://127.0.0.1:${rcPort}`, auth: 'Basic ' + Buffer.from(`${rcUser}:${rcPass}`).toString('base64') };
     }
     this.log('Mounting with rclone at', mountPoint, comCache ? '(with disk cache)' : '(direct upload, short cache only for read/write opens)');
-    const proc = spawn(this.rclonePath, args, {
+    const proc = spawn(rcloneBin || this._resolveRclone(), args, {
       stdio: ['ignore', 'pipe', 'pipe'],
       env: { ...process.env, TMPDIR: tmpRclone, TEMP: tmpRclone, TMP: tmpRclone },
     });
@@ -244,7 +275,9 @@ function portaLivre() {
   });
 }
 
-function winfspInstalled() { return true; }
+function winfspInstalled() {
+  return fs.existsSync('/dev/fuse') && !!findFusermount();
+}
 async function freeLetters() { return []; }
 async function driveExists(mountPoint) { return isMounted(mountPoint || DEFAULT_MOUNT); }
 
@@ -255,5 +288,7 @@ module.exports = {
   driveExists,
   limparCacheAntigo,
   isMounted,
+  findInPath,
+  findFusermount,
   DEFAULT_MOUNT,
 };
