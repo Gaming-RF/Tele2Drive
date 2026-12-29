@@ -1,14 +1,21 @@
 'use strict';
-const { app, BrowserWindow, ipcMain, Tray, Menu, shell, safeStorage, nativeImage, dialog } = require('electron');
+const { app, BrowserWindow, ipcMain, Tray, Menu, shell, safeStorage, nativeImage, dialog, Notification } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const crypto = require('crypto');
 const { Engine } = require('./src/engine');
 const { validarChave } = require('./src/telegram');
 const { spawn } = require('child_process');
-const pasta = process.platform === 'darwin' || process.platform === 'linux';
-const { winfspInstalled } = require(process.platform === 'darwin' ? './src/mount-mac' : process.platform === 'linux' ? './src/mount-linux' : './src/mount');
+const mac = process.platform === 'darwin';
+const linux = process.platform === 'linux';
+const pasta = mac || linux;
+const { winfspInstalled } = require(mac ? './src/mount-mac' : linux ? './src/mount-linux' : './src/mount');
 const atualizacao = require('./src/atualizacao');
+
+if (linux) {
+  // Electron 45's Wayland backend fails to render with Vulkan enabled (black window).
+  app.commandLine.appendSwitch('disable-features', 'Vulkan');
+}
 
 // The public build ships without an app key, so it keeps its own data folder: it can sit next
 // to the personal build without sharing settings, login or index. This must run BEFORE the
@@ -23,9 +30,7 @@ const portableDir = process.env.PORTABLE_EXECUTABLE_DIR;
 const dataDir = portableDir ? path.join(portableDir, 'Tele2Drive-dados') : path.join(app.getPath('userData'), 'dados');
 fs.mkdirSync(dataDir, { recursive: true });
 const configFile = path.join(dataDir, 'config.json');
-const mac = process.platform === 'darwin';
-const linux = process.platform === 'linux';
-const rcloneName = (mac || linux) ? 'rclone' : 'rclone.exe';
+const rcloneName = pasta ? 'rclone' : 'rclone.exe';
 const rclonePath = app.isPackaged ? path.join(process.resourcesPath, 'vendor', rcloneName) : path.join(__dirname, 'vendor', rcloneName);
 const iconPath = path.join(__dirname, 'assets', (mac || linux) ? 'icon.png' : 'icon.ico');
 const winfspMsi = app.isPackaged ? path.join(process.resourcesPath, 'vendor', 'winfsp.msi') : path.join(__dirname, 'vendor', 'winfsp.msi');
@@ -159,7 +164,11 @@ function createWindow() {
     e.preventDefault();
     win.hide();
     if (!config.trayHintShown && tray) {
-      tray.displayBalloon({ title: 'Tele2Drive', content: 'Still running here in the tray. The drive stays mounted.', iconType: 'info' });
+      if (process.platform === 'win32' && tray.displayBalloon) {
+        tray.displayBalloon({ title: 'Tele2Drive', content: 'Still running here in the tray. The drive stays mounted.', iconType: 'info' });
+      } else if (Notification.isSupported()) {
+        new Notification({ title: 'Tele2Drive', body: 'Still running here in the tray. The drive stays mounted.', icon: iconPath }).show();
+      }
       config.trayHintShown = true; saveConfig(config);
     }
   });
@@ -345,9 +354,35 @@ ipcMain.handle('validarChaveApi', wrap((id, hash) => validarChave(id, hash)));
 ipcMain.handle('salvarChaveApi', wrap((id, hash) => engine.setApiKey(id, hash)));
 ipcMain.handle('limparChaveApi', wrap(() => engine.clearApiKey()));
 const LOGIN_ITEM = { path: process.env.PORTABLE_EXECUTABLE_FILE || process.execPath, args: ['--oculto'] };
+function linuxAutostartFile() {
+  const name = VARIANTE === 'public' ? 'tele2drive-public.desktop' : 'tele2drive.desktop';
+  return path.join(app.getPath('appData'), 'autostart', name);
+}
+function getAutoStart() {
+  if (linux) return fs.existsSync(linuxAutostartFile());
+  return app.getLoginItemSettings(LOGIN_ITEM).openAtLogin;
+}
+function setAutoStart(enabled) {
+  if (!linux) {
+    app.setLoginItemSettings({ openAtLogin: !!enabled, ...LOGIN_ITEM });
+    return;
+  }
+  const f = linuxAutostartFile();
+  if (!enabled) {
+    try { fs.unlinkSync(f); } catch {}
+    return;
+  }
+  fs.mkdirSync(path.dirname(f), { recursive: true });
+  const execBin = process.env.APPIMAGE || process.execPath;
+  const label = VARIANTE === 'public' ? 'Tele2Drive Public' : 'Tele2Drive';
+  fs.writeFileSync(
+    f,
+    `[Desktop Entry]\nType=Application\nName=${label}\nExec="${execBin}" --oculto\nHidden=false\nNoDisplay=false\nX-GNOME-Autostart-enabled=true\n`
+  );
+}
 ipcMain.handle('opcoes', wrap(() => ({
   autoMount: config.autoMount !== false,
-  autoStart: app.getLoginItemSettings(LOGIN_ITEM).openAtLogin,
+  autoStart: getAutoStart(),
   cacheSizeGB: config.cacheSizeGB || 10,
   driveName: config.driveName || 'Tele2Drive',
   miniaturas: config.miniaturas !== false,
@@ -361,7 +396,7 @@ ipcMain.handle('salvarOpcoes', wrap(async (o) => {
   if ('autoMount' in o) config.autoMount = !!o.autoMount;
   if ('cacheSizeGB' in o) engine.setCacheSize(o.cacheSizeGB);
   if ('miniaturas' in o) engine.setMiniaturas(o.miniaturas);
-  if ('autoStart' in o) app.setLoginItemSettings({ openAtLogin: !!o.autoStart, ...LOGIN_ITEM });
+  if ('autoStart' in o) setAutoStart(o.autoStart);
   const renamed = 'driveName' in o && engine.setDriveName(o.driveName);
   saveConfig(config);
   let remontar = engine.setOpcoesCache({ modoEnvio: o.modoEnvio, cachePreviasMB: o.cachePreviasMB, pastaCache: o.pastaCache });
