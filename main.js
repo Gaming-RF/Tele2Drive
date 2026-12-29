@@ -104,6 +104,21 @@ function saveConfig(cfg) {
   fs.writeFileSync(tmp, txt);
   fs.renameSync(tmp, configFile);
   try { fs.writeFileSync(configFile + '.bak', txt); } catch {}
+  registrarPastaCache(cfg);
+}
+
+// Uninstall cleanup support: the NSIS uninstaller reads dados\pasta-cache.txt and only removes a
+// custom cache folder that carries our marker file (so a stray path in config can't wipe a drive).
+function registrarPastaCache(cfg) {
+  try {
+    const f = path.join(dataDir, 'pasta-cache.txt');
+    const p = cfg && cfg.pastaCache ? String(cfg.pastaCache) : '';
+    if (!p) { try { fs.rmSync(f, { force: true }); } catch {} return; }
+    fs.mkdirSync(p, { recursive: true });
+    const mk = path.join(p, '.tele2drive-cache');
+    if (!fs.existsSync(mk)) fs.writeFileSync(mk, 'Tele2Drive cache folder\n');
+    fs.writeFileSync(f, p); // no trailing newline: NSIS FileRead gets the whole path
+  } catch { /* uninstall helper only; never break saving */ }
 }
 
 let win = null;
@@ -156,7 +171,7 @@ function updateTray(state) {
   tray.setToolTip(m ? (pasta ? `Tele2Drive — ${m.path || m.letter}` : `Tele2Drive — drive ${m.letter}: mounted`) : 'Tele2Drive');
   tray.setContextMenu(Menu.buildFromTemplate([
     { label: 'Open Tele2Drive', click: () => { win.show(); win.focus(); } },
-    m ? { label: pasta ? 'Open Tele2Drive folder' : `Open drive ${m.letter}:`, click: () => shell.openPath(pasta ? (m.path || m.letter) : `${m.letter}:\\`) } : { label: 'Mount drive', enabled: state && state.status === 'conectado', click: () => doMount() },
+    m ? { label: pasta ? 'Open Tele2Drive folder' : `Open drive ${m.letter}:`, click: () => shell.openPath(pasta ? (m.path || m.letter) : `${m.letter}:\\`) } : { label: 'Mount drive', enabled: state && state.status === 'conectado', click: () => doMount().catch(() => {}) },
     m ? { label: 'Unmount', click: () => engine.unmount() } : { type: 'separator' },
     { type: 'separator' },
     { label: 'Quit', click: () => quitApp() },
@@ -184,7 +199,15 @@ function instalarWinfsp() {
   return instalandoWinfsp;
 }
 
-async function doMount(letter) {
+let montando = null;
+function doMount(letter) {
+  // One mount at a time: the tray, the UI button and the automatic mount can ask together.
+  if (montando) return montando;
+  montando = _doMount(letter).finally(() => { montando = null; });
+  return montando;
+}
+
+async function _doMount(letter) {
   if (engine.mounter.letter) return engine.state();
   if (pasta) {
     try { return await engine.mount(letter); }
@@ -197,6 +220,31 @@ async function doMount(letter) {
   }
   try { return await engine.mount(letter); }
   catch (e) { engine.log('Error mounting:', e.message); throw e; }
+}
+
+// No boot, rclone can take longer than the old 30 s timeout to come up. Retry a few times
+// before giving up, and tell the user (tray balloon) instead of failing silently.
+const AUTO_MOUNT_TENTATIVAS = 3;
+async function autoMount() {
+  for (let i = 1; i <= AUTO_MOUNT_TENTATIVAS; i++) {
+    if (config.autoMount === false || engine.mounter.letter || engine.status === 'desconectado') return;
+    try {
+      await doMount();
+      await engine.refreshLetters();
+      return;
+    } catch (e) {
+      if (i === AUTO_MOUNT_TENTATIVAS) {
+        engine.log(`Automatic mount failed after ${i} attempts: ${e.message}`);
+        if (tray && tray.displayBalloon) {
+          tray.displayBalloon({ title: 'Tele2Drive', content: pasta ? 'Could not mount the Tele2Drive folder. Open Tele2Drive and click Mount.' : `Could not mount drive ${config.letter || 'T'}:. Open Tele2Drive and click Mount.`, iconType: 'warning' });
+        }
+        return;
+      }
+      const espera = i === 1 ? 5 : 15;
+      engine.log(`Mount attempt ${i} failed (${e.message}). Retrying in ${espera}s...`);
+      await new Promise((r) => setTimeout(r, espera * 1000));
+    }
+  }
 }
 
 async function quitApp() {
@@ -213,6 +261,7 @@ async function quitApp() {
 app.whenReady().then(async () => {
   app.setAppUserModelId('com.dimzfrantic.tele2drive');
   config = loadConfig();
+  registrarPastaCache(config);
   engine = new Engine({
     dataDir, rclonePath, config,
     saveConfig: (c) => { config = c; saveConfig(c); },
@@ -220,7 +269,7 @@ app.whenReady().then(async () => {
     onState: (s) => { send('estado', s); updateTray(s); },
   });
   // depois de qualquer login (QR, telefone ou reconexão) monta a unidade sozinho
-  engine.onLoggedIn = () => { if (config.autoMount !== false) doMount().then(() => engine.refreshLetters()).catch(() => {}); };
+  engine.onLoggedIn = () => { if (config.autoMount !== false) autoMount(); };
   createWindow();
   const trayIcon = pasta ? nativeImage.createFromPath(path.join(__dirname, 'assets', 'tray.png')) : nativeImage.createFromPath(iconPath);
   if (mac) trayIcon.setTemplateImage(false);
@@ -268,6 +317,7 @@ ipcMain.handle('qrCancelar', wrap(() => engine.cancelQr()));
 ipcMain.handle('pararReconexao', wrap(() => engine.pararReconexao()));
 ipcMain.handle('limparPrevias', wrap(() => engine.limparPrevias()));
 ipcMain.handle('cancelarTransferencia', wrap((id) => engine.cancelarTransferencia(id)));
+ipcMain.handle('descartarFalha', wrap((id) => engine.descartarFalha(id)));
 ipcMain.handle('montar', wrap((letter) => doMount(letter)));
 ipcMain.handle('desmontar', wrap(() => engine.unmount()));
 ipcMain.handle('instalarWinfsp', wrap(async () => {

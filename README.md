@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-0.11.1%20beta-2AABEE?style=for-the-badge" alt="Version 0.11.1 beta">
+  <img src="https://img.shields.io/badge/version-0.11.2%20beta-2AABEE?style=for-the-badge" alt="Version 0.11.2 beta">
   <img src="https://img.shields.io/badge/Windows-10%20%7C%2011-2B2B2B?style=for-the-badge&logo=windows" alt="Windows 10 and 11">
   <img src="https://img.shields.io/badge/UI-English-3DFF9A?style=for-the-badge" alt="English UI">
 </p>
@@ -64,9 +64,10 @@ Linux can mount the same drive as a folder, usually `~/Tele2Drive`. Build it wit
   retrying instead of losing the session.
 - **Drive in File Explorer:** drive letter of your choice, mounted automatically.
 - **Direct upload, no filling up C:** files copied to the drive go straight to Telegram with no
-  temporary copy and no disk cache. It can be slower, but it uses no local space. If you prefer
-  the fast copy (and direct editing of files), turn on **Options › Cache on disk** and pick the
-  cache size and folder, including on another disk.
+  temporary copy. A short local cache is used only when a program opens a file for reading and
+  writing. It can be slower, but it uses almost no local space. If you prefer the fast copy (and
+  direct editing of files), turn on **Options › Cache on disk** and pick the cache size and
+  folder, including on another disk.
 - **Optional encryption:** enable it in Options and every file is encrypted on your PC (AES-256)
   before it goes to Telegram. Only a scrambled file with a random name remains there — nobody can
   open it, not even Telegram itself. It only opens through Tele2Drive, with your account and your
@@ -101,7 +102,9 @@ Windows Explorer ──► T: (WinFsp + rclone; direct upload, no disk cache)
 ```
 
 - Every file becomes a message (document) in the private channel; anything above 1.9 GB is split
-  into parts.
+  into parts (1900 MiB each) and joined again automatically when you open it from the drive on the
+  PC. On the phone those parts show up as separate files and only part 1 may play — open big files
+  from the drive on the PC. Keep the original until the file leaves the Transfers list.
 - **Streaming upload:** the bytes Windows copies are sent to Telegram in 512 KB chunks, several at
   a time, with no temporary file. A file only enters the index after Telegram confirms it.
 - **Encryption (optional):** AES-256-CTR per file with a random master key. The index only holds

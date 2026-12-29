@@ -77,10 +77,12 @@ async function limparCacheAntigo(cacheDir, manter) {
 }
 
 class Mounter {
-  constructor({ rclonePath, cacheDir, log }) {
+  constructor({ rclonePath, cacheDir, log, timeoutMs }) {
     this.rclonePath = rclonePath;
     this.cacheDir = cacheDir;
     this.log = log || (() => {});
+    // Same boot wait as Windows: rclone can take longer than 30 s to come up after login.
+    this.mountTimeoutMs = timeoutMs || 120000;
     this.proc = null;
     this.mode = null;
     this.mountPoint = null;
@@ -192,7 +194,8 @@ class Mounter {
         if (this.onUnexpectedExit) this.onUnexpectedExit(code);
       }
     });
-    for (let i = 0; i < 60; i++) {
+    const deadline = Date.now() + this.mountTimeoutMs;
+    while (Date.now() < deadline) {
       if (exited) throw new Error('rclone could not mount: ' + lastErr);
       if (await isMounted(mountPoint)) {
         this.mode = 'rclone';
@@ -204,7 +207,7 @@ class Mounter {
     }
     this.mountPoint = mountPoint;
     await this.unmount();
-    throw new Error('Timed out waiting for the folder to appear. ' + lastErr);
+    throw new Error(`Timed out waiting for the folder to appear after ${Math.round(this.mountTimeoutMs / 1000)}s. ${lastErr}`.trim());
   }
 
   async _forceUnmount(mountPoint) {

@@ -122,14 +122,17 @@ function render(s) {
     at.innerHTML = '';
     for (const a of s.activity) {
       const pct = a.total ? Math.min(100, (a.done / a.total) * 100) : 0;
+      const falhou = a.type === 'falhou';
       const el = document.createElement('div');
-      el.className = 'item';
-      el.innerHTML = `<span class="tipo"></span><span class="nome"></span><span class="medida"></span>${a.cancelavel ? '<button class="sec cancelar">Cancel</button>' : '<span></span>'}<div class="barra"><i style="width:${pct.toFixed(1)}%"></i></div>`;
-      el.children[0].textContent = a.type;
+      el.className = 'item' + (falhou ? ' falhou' : '');
+      el.innerHTML = `<span class="tipo"></span><span class="nome"></span><span class="medida"></span>${a.cancelavel ? '<button class="sec cancelar">Cancel</button>' : a.descartavel ? '<button class="sec cancelar">Dismiss</button>' : '<span></span>'}<div class="barra"><i style="width:${pct.toFixed(1)}%"></i></div>`;
+      el.children[0].textContent = falhou ? 'failed' : a.type;
       el.children[1].textContent = a.name;
-      el.children[2].textContent = a.total ? `${fmt(a.done)} / ${fmt(a.total)}` : fmt(a.done);
+      el.children[1].title = a.name;
+      el.children[2].textContent = falhou ? (a.error || 'Upload failed') : (a.total ? `${fmt(a.done)} / ${fmt(a.total)}` : fmt(a.done));
+      if (falhou) el.children[2].title = a.error || 'Upload failed';
       const bt = el.querySelector('.cancelar');
-      if (bt) bt.onclick = () => chamar(null, 'cancelarTransferencia', a.id);
+      if (bt) bt.onclick = () => chamar(null, a.descartavel ? 'descartarFalha' : 'cancelarTransferencia', a.id);
       at.appendChild(el);
     }
   }
@@ -235,9 +238,9 @@ function renderChave(k) {
   $('chaveStatus').textContent = k.source === 'user' ? `Using your own key (api_id ${k.apiId}).`
     : k.source === 'builtin' ? `Using the key built into this copy (api_id ${k.apiId}).`
     : 'No app key yet: enter your own below to be able to sign in.';
-  $('chaveIntro').textContent = k.source === 'none'
-    ? 'This build does not include an app key. Register your own at my.telegram.org (API development tools) and paste api_id and api_hash below.'
-    : 'Tele2Drive talks to Telegram with an app key (api_id and api_hash) registered at my.telegram.org. This build ships with one; you can use your own instead.';
+  $('chaveIntro').innerHTML = k.source === 'none'
+    ? 'This build does not include an app key. Register your own at <a href="https://my.telegram.org/auth" target="_blank" rel="noopener">my.telegram.org</a> (API development tools) and paste api_id and api_hash below.'
+    : 'Tele2Drive talks to Telegram with an app key (api_id and api_hash) registered at <a href="https://my.telegram.org/auth" target="_blank" rel="noopener">my.telegram.org</a>. This build ships with one; you can use your own instead.';
   $('chaveDetalhes').open = k.source !== 'builtin';
   $('btLimparChave').disabled = k.source !== 'user';
 }
