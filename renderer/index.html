@@ -34,10 +34,10 @@
     <h1>Sign in to <span class="neon">Telegram</span></h1>
     <p class="sub">After signing in everything is automatic: the private channel <b>Tele2Drive</b> is created in your account and the drive is mounted.</p>
     <div class="aviso beta">⚠️ <b>Beta version.</b> Tele2Drive is still being tested: only use it with files you have a copy of somewhere else. Don't put your only personal or important files here for now.</div>
-    <p class="erro-inline oculto" id="semChave">This copy has no Telegram app key yet. Enter your own api_id and api_hash below to be able to sign in.</p>
+    <p class="erro-inline oculto" id="semChave">This copy has no Telegram app key yet. Enter your own api_id and api_hash below to be able to sign in. Get them at <a href="https://my.telegram.org/auth" target="_blank" rel="noopener">my.telegram.org</a>.</p>
     <div class="cartao oculto" id="passoChave">
       <h2>Telegram app key</h2>
-      <p class="dica">Tele2Drive talks to Telegram with an app key registered at <b>my.telegram.org</b> → API development tools. Create one (free), then paste the two values here. They are stored on this computer only.</p>
+      <p class="dica">Tele2Drive talks to Telegram with an app key registered at <a href="https://my.telegram.org/auth" target="_blank" rel="noopener">my.telegram.org</a> → API development tools. Sign in there, create an app (free), then paste the two values here. They are stored on this computer only.</p>
       <div class="linha">
         <label>api_id<input id="apiIdLogin" inputmode="numeric" placeholder="1234567" autocomplete="off"></label>
         <label>api_hash<input id="apiHashLogin" type="password" placeholder="32 hex characters" autocomplete="off"></label>
@@ -226,7 +226,7 @@
     </div>
     <div class="cartao">
       <h2>Telegram app key</h2>
-      <p class="dica" id="chaveIntro">Tele2Drive talks to Telegram with an app key (api_id and api_hash) registered at my.telegram.org.</p>
+      <p class="dica" id="chaveIntro">Tele2Drive talks to Telegram with an app key (api_id and api_hash) registered at <a href="https://my.telegram.org/auth" target="_blank" rel="noopener">my.telegram.org</a>.</p>
       <p class="dica" id="chaveStatus"></p>
       <details class="avancado" id="chaveDetalhes">
         <summary>Use my own api_id and api_hash</summary>
@@ -234,7 +234,7 @@
           <label>api_id<input id="apiId" inputmode="numeric" placeholder="1234567" autocomplete="off"></label>
           <label>api_hash<input id="apiHash" type="password" placeholder="32 hex characters" autocomplete="off"></label>
         </div>
-        <p class="dica">Get them at my.telegram.org → API development tools. Keep api_hash private: it is never shown again after saving. Changing the key signs you out.</p>
+        <p class="dica">Get them at <a href="https://my.telegram.org/auth" target="_blank" rel="noopener">my.telegram.org/auth</a> → API development tools. Keep api_hash private: it is never shown again after saving. Changing the key signs you out.</p>
         <div class="acoes">
           <button class="prim" id="btSalvarChave">Save key</button>
           <button class="sec" id="btLimparChave">Use the built-in key</button>

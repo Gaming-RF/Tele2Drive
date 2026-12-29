@@ -39,6 +39,8 @@ const checks = {
   // the update banner may only ever open this project's own release page
   'update link restricted': /url\.startsWith\(`https:\/\/github\.com\/\$\{atualizacao\.REPO\}\/releases\//.test(main),
   'no youtube link': !/youtube|YT_URL|abrirLink/i.test(main + js + html),
+  'telegram key link (login)': /<a href="https:\/\/my\.telegram\.org\/auth" target="_blank" rel="noopener">/.test(html),
+  'telegram key link (renderer)': js.includes('href="https://my.telegram.org/auth" target="_blank" rel="noopener"'),
   'footer credit': /Modified by <b>dimzfrantic<\/b> · Based on Xerife TeleDisco/.test(html),
 };
 let bad = 0;
