@@ -236,7 +236,8 @@ class Mounter {
     const args = [
       'mount', ':webdav:', `${letter}:`,
       `--webdav-url=http://127.0.0.1:${port}/`,
-      `--webdav-bearer-token=${token}`,
+      // O token vai pelo ambiente (RCLONE_WEBDAV_BEARER_TOKEN): a linha de comando é lida por
+      // qualquer processo do usuário via /proc/<pid>/cmdline; o ambiente, só pelo próprio dono.
       '--webdav-vendor=other',
       `--temp-dir=${tmpRclone}`,
       // Default: direct upload. "minimal" keeps a short cache only for files opened for read and write.
@@ -262,20 +263,25 @@ class Mounter {
     // Remote control on loopback, cache mode only: lets the app list the pending upload queue
     // (vfs/queue) and cancel an item by removing it from the mount. Random password per mount.
     let rc = null;
+    const rcArgs = [];
+    let rcEnv = {};
     if (comCache) {
       const rcPort = await portaLivre();
       const rcUser = 'tele2drive';
       const rcPass = crypto.randomBytes(16).toString('hex');
-      args.push('--rc', `--rc-addr=127.0.0.1:${rcPort}`, `--rc-user=${rcUser}`, `--rc-pass=${rcPass}`);
       rc = { url: `http://127.0.0.1:${rcPort}`, auth: 'Basic ' + Buffer.from(`${rcUser}:${rcPass}`).toString('base64') };
+      rcArgs.push('--rc', `--rc-addr=127.0.0.1:${rcPort}`);
+      rcEnv = { RCLONE_RC_USER: rcUser, RCLONE_RC_PASS: rcPass };
     }
+    args.push(...rcArgs);
     this.log('Mounting with rclone at', `${letter}:`, comCache ? '(with disk cache)' : '(direct upload, short cache only for read/write opens)');
     const startedAt = Date.now();
     const proc = spawn(this.rclonePath, args, {
       windowsHide: true,
       stdio: ['ignore', 'pipe', 'pipe'],
       // Belt and braces: some rclone code paths use os.TempDir() instead of --temp-dir.
-      env: { ...process.env, TMPDIR: tmpRclone, TEMP: tmpRclone, TMP: tmpRclone },
+      // Segredos (token do bearer, senha do rc) viajam pelo ambiente, nunca pelo argv.
+      env: { ...process.env, TMPDIR: tmpRclone, TEMP: tmpRclone, TMP: tmpRclone, RCLONE_WEBDAV_BEARER_TOKEN: token, ...rcEnv },
     });
     this.proc = proc;
     this.rc = rc;
