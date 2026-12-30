@@ -250,11 +250,29 @@ class Pastas {
     return pendentes === 0;
   }
   // ---------- canais criados no celular ----------
+  /** Canal → caminhos de topo cujas partes já moram nele (contêiner, não "pasta nova"). */
+  _canaisDePartes() {
+    const m = new Map();
+    for (const nd of this.index.nodes.values()) {
+      if (nd.type !== 'file') continue;
+      const seg = String(nd.path || '').split('/').filter(Boolean)[0];
+      if (!seg) continue;
+      for (const pt of nd.parts || []) {
+        if (!pt || !pt.chat || !pt.chat.id) continue;
+        const id = String(pt.chat.id);
+        if (!m.has(id)) m.set(id, new Set());
+        m.get(id).add('/' + seg);
+      }
+    }
+    return m;
+  }
+
   /** Procura canais privados seus: novos viram pasta; renomeados renomeiam a pasta; apagados somem da unidade. */
   async detectar() {
     const canais = await this.tg.meusCanais();
     const chats = this.index.meta.sync?.chats || {};
     const vistos = new Set();
+    const usados = this._canaisDePartes(); // canais que já guardam partes: nunca são "pasta nova"
     for (const c of canais) {
       vistos.add(String(c.id));
       const e = this.porCanal(c.id);
@@ -274,6 +292,15 @@ class Pastas {
       }
       if (chats['c' + c.id] && chats['c' + c.id].on) continue; // já vem pela aba Sincronizar (\Telegram)
       let p = '/' + nomeSeguro(c.title, 'Channel');
+      const dePartes = usados.get(String(c.id)); // caminhos cujas partes já vivem neste canal
+      if (dePartes && !dePartes.has(p)) { // contêiner de outra pasta: criar uma pasta aqui seria um duplicado-fantasma
+        if (!this._avisados) this._avisados = new Set();
+        if (!this._avisados.has(String(c.id))) {
+          this._avisados.add(String(c.id));
+          this.log(`Channel "${c.title}" stores parts of ${[...dePartes].join(', ')}: keeping it internal, not a folder.`);
+        }
+        continue;
+      }
       const existente = this.index.get(p);
       if (existente && existente.type !== 'dir') continue;
       const ocupada = this.entrada(p);
