@@ -258,6 +258,35 @@ drive's files itself, and a synchronous call freezes everything. Use `fs.promise
   Telegram was not designed as a backup service either: keep a copy of anything irreplaceable in
   more than one place.
 
+## Maintenance CLI (`tools/cli.js`)
+
+A small plain-node utility to manage the app's storage channels without opening the GUI — for
+example to clean up empty duplicate collections left by several QR login attempts. It is a
+developer/tooling helper, **not** bundled with the app.
+
+```
+node tools/cli.js storages                        # list every collection channel
+node tools/cli.js prune --keep ID[,ID]            # dry-run: what would be deleted
+node tools/cli.js prune --keep ID --apply         # delete everything not in the keep list
+node tools/cli.js prune --all --apply             # delete every collection channel
+node tools/cli.js peek --id ID --limit 8          # recent messages of a storage
+node tools/cli.js drop --ids ID[,ID] --apply      # delete exactly these channels
+npm run cli -- storages                           # same via npm
+```
+
+- Deletion is permanent: `DeleteChannel` removes the channel together with its uploaded files.
+  Everything defaults to a dry-run; only `--apply` deletes, and `prune` refuses to run without
+  an explicit `--keep` or `--all`.
+- **Session format:** the CLI reads `config.json` without Electron, so it supports only the
+  `l1:` session format (Linux service: key from a systemd credential or `chave-local.bin`).
+  On Windows the session is encrypted with Electron safeStorage
+  (DPAPI) and cannot be opened by this tool — use the app there.
+- **API keys:** taken from the embedded `chave-api.dat`; if your build has none, pass
+  `--api '{"apiId":12345,"apiHash":"..."}'`. `--data DIR` overrides the app data directory
+  (default `~/.config/tele2drive/dados`, or `$T2D_DATA`).
+- Collection channels are recognized by the `#teledisco-v1` mark in their about text, plus the
+  `#t2d-v2` mark that anonymous mode (master key active) uses instead.
+
 ## License and credits
 
 Free to use personally and at work; see [LICENSE](LICENSE) (English) and the original
