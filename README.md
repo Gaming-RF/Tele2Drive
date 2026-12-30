@@ -270,6 +270,8 @@ node tools/cli.js prune --keep ID[,ID]            # dry-run: what would be delet
 node tools/cli.js prune --keep ID --apply         # delete everything not in the keep list
 node tools/cli.js prune --all --apply             # delete every collection channel
 node tools/cli.js peek --id ID --limit 8          # recent messages of a storage
+node tools/cli.js fsck                            # index vs channels: holes, orphans, stale snapshots
+node tools/cli.js fsck --apply                    # also delete the stale index snapshots
 node tools/cli.js drop --ids ID[,ID] --apply      # delete exactly these channels
 npm run cli -- storages                           # same via npm
 ```
