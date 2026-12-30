@@ -67,5 +67,44 @@ class FakeTG {
   await pa.detectar();
   assert.ok(pa.porCanal('777'), 'channel with a folder record is not lost');
 
+  // A phantom already present in the registry (it comes back from the merged cloud snapshot:
+  // pastas are merged by channel, without delete semantics) must be unregistered in place —
+  // no channel deletion, directory tombstoned, token out of the name map, idempotent.
+  tg.canais.push({ id: '1010', hash: 'h1010', title: 'ffffffffffff' }, { id: '1011', hash: 'h1011', title: 'eeeeeeeeeeee' });
+  index.putFile('/server-backups/extra.bin', {
+    size: 7, mtime: Date.now(),
+    parts: [{ msgId: 21, size: 7, chat: { type: 'channel', id: '1010', hash: 'h1010' } }],
+  });
+  index.mkdirp('/ffffffffffff', true);
+  pa.mapa()['/ffffffffffff'] = { path: '/ffffffffffff', title: 'ffffffffffff', ref: { type: 'channel', id: '1010', hash: 'h1010' }, lastId: 0, at: Date.now() };
+  // same, but the folder is not empty: a phantom with content is never touched
+  index.putFile('/server-backups/mais.bin', {
+    size: 3, mtime: Date.now(),
+    parts: [{ msgId: 22, size: 3, chat: { type: 'channel', id: '1011', hash: 'h1011' } }],
+  });
+  index.mkdirp('/eeeeeeeeeeee', true);
+  index.putFile('/eeeeeeeeeeee/qualquer.bin', {
+    size: 4, mtime: Date.now(),
+    parts: [{ msgId: 23, size: 4, chat: { type: 'channel', id: '888', hash: 'h888' } }],
+  });
+  pa.mapa()['/eeeeeeeeeeee'] = { path: '/eeeeeeeeeeee', title: 'eeeeeeeeeeee', ref: { type: 'channel', id: '1011', hash: 'h1011' }, lastId: 0, at: Date.now() };
+  index.meta.nomesPastas = { ffffffffffff: '/ffffffffffff', eeeeeeeeeeee: '/eeeeeeeeeeee' };
+
+  await pa.detectar();
+
+  assert.ok(!pa.entrada('/ffffffffffff'), 'an empty phantom folder survived detectar()');
+  assert.ok(!index.get('/ffffffffffff'), 'the phantom directory is still in the tree');
+  assert.strictEqual(typeof (index.meta.tombstones || {})['/ffffffffffff'], 'number', 'the phantom directory was not tombstoned');
+  assert.ok(!('ffffffffffff' in index.meta.nomesPastas), 'the phantom token stayed in the name map');
+  assert.ok(logs.some((l) => l.includes('the channel itself stays')), 'the heal was not logged');
+  assert.ok(index.get('/server-backups/extra.bin').parts[0].chat.id === '1010', 'the parts lost their channel');
+  assert.ok(pa.entrada('/eeeeeeeeeeee'), 'a non-empty phantom folder was unregistered');
+  assert.ok(index.get('/eeeeeeeeeeee/qualquer.bin'), 'content of a non-empty phantom was dropped');
+
+  const avisos = logs.filter((l) => l.includes('the channel itself stays')).length;
+  await pa.detectar(); // o mesclamento pode trazer a volta; o heal não deve repetir o aviso
+  assert.strictEqual(logs.filter((l) => l.includes('the channel itself stays')).length, avisos, 'the healed phantom was announced again');
+  assert.ok(!pa.entrada('/ffffffffffff'), 'the healed phantom came back');
+
   console.log('ok - channels that store parts are not adopted as folders');
 })().catch((e) => { console.error(e); process.exit(1); });
