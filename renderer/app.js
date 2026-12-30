@@ -107,7 +107,19 @@ function render(s) {
   $('nPastas').textContent = s.stats.dirs.toLocaleString('en-US');
   $('nUso').textContent = fmt(s.stats.bytes);
   $('nModo').textContent = m ? (m.mode === 'nfs' ? 'Finder' : m.mode === 'rclone' ? 'Full' : 'Native') : '—';
-  $('avisoWinfsp').classList.toggle('oculto', pasta || s.winfsp);
+  if (s.platform === 'linux') {
+    const falta = !s.winfsp
+      ? '<b>FUSE</b> is missing (/dev/fuse or fusermount3 not found). Install <code>fuse3</code> (e.g. <code>sudo apt install fuse3</code>) to mount the drive.'
+      : !s.rclone
+        ? '<b>rclone</b> binary is missing. Install <code>rclone</code> or put it at <code>vendor/rclone</code> to mount the drive.'
+        : '';
+    $('avisoWinfsp').classList.toggle('oculto', !falta);
+    if (falta) $('txtAvisoWinfsp').innerHTML = falta;
+    $('btWinfsp').classList.add('oculto');
+  } else {
+    $('avisoWinfsp').classList.toggle('oculto', pasta || s.winfsp);
+    $('btWinfsp').classList.remove('oculto');
+  }
   if (s.channel) $('nomeCanal').textContent = s.channel.title;
   const mi = s.miniaturas;
   $('infoMiniaturas').textContent = !mi || !mi.ligado ? 'Off.' : !s.mounted ? 'Starts when the drive is mounted.'
