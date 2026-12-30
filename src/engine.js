@@ -463,7 +463,16 @@ class Engine {
   }
 
   async _loadIndex(fresh) {
-    const hasLocal = this.index.load();
+    let hasLocal = this.index.load();
+    if (hasLocal && this.index.stats().files === 0 && this.index.stats().dirs === 0) {
+      // Индекс пуст, а резервная копия с именами есть — значит был сбой/сброс.
+      // Имена папок в Telegram не прочтёшь (он видит токены), восстанавливаемся из base, а не из канала.
+      const base = this._lerBase();
+      if (base && ((base.nodes || []).length > 1)) {
+        this.index.fromJSON(base);
+        this.log('Index was empty: restored from the local backup (indice-base).');
+      } else hasLocal = false;
+    }
     if (fresh) { if (!hasLocal) this.index.saveNow(); return; }
     try {
       const remoto = await this.tg.findLatestIndex(hasLocal ? this.config.lastBackupMsgId : null);

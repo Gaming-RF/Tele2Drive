@@ -104,6 +104,7 @@ class IndexStore {
     fs.mkdirSync(path.dirname(this.file), { recursive: true });
     const tmp = this.file + '.tmp';
     fs.writeFileSync(tmp, JSON.stringify(this.toJSON()));
+    try { fs.chmodSync(tmp, 0o600); } catch {} // индексу не место в world-readable даже внутри 700-каталога
     fs.renameSync(tmp, this.file);
   }
 

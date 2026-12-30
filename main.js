@@ -56,6 +56,11 @@ function registrar(line) {
 function chaveLocal() {
   const p = path.join(dataDir, 'chave-local.bin');
   try { const k = fs.readFileSync(p); if (k.length === 32) return k; } catch {}
+  if (process.env.CREDENTIALS_DIRECTORY) {
+    // Доверие одному источнику: systemd сказал, что ключ есть, но он не читается —
+    // молча создать новый нельзя (старые *Enc станут мусором); пусть systemd перезапустит.
+    throw new Error('chaveLocal: credential do TPM presente mas ilegível');
+  }
   const k = crypto.randomBytes(32);
   fs.writeFileSync(p, k);
   return k;
