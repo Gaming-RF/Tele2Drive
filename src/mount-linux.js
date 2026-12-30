@@ -170,7 +170,8 @@ class Mounter {
     const args = [
       'mount', ':webdav:', mountPoint,
       `--webdav-url=http://127.0.0.1:${port}/`,
-      `--webdav-bearer-token=${token}`,
+      // The token travels via the environment (RCLONE_WEBDAV_BEARER_TOKEN): the command line is
+      // readable by any process of the user via /proc/<pid>/cmdline; the environment, only by its owner.
       '--webdav-vendor=other',
       `--temp-dir=${tmpRclone}`,
       ...(comCache ? ['--vfs-cache-mode=full', `--vfs-cache-max-size=${cacheSizeGB || 10}G`, '--vfs-cache-max-age=168h', '--vfs-write-back=3s'] : ['--vfs-cache-mode=minimal', '--vfs-write-back=3s', '--vfs-cache-max-age=1m', '--vfs-cache-poll-interval=15s']),
@@ -190,17 +191,20 @@ class Mounter {
       `--config=${this._emptyConf()}`,
     ];
     let rc = null;
+    const rcEnv = {};
     if (comCache) {
       const rcPort = await portaLivre();
       const rcUser = 'tele2drive';
       const rcPass = require('crypto').randomBytes(16).toString('hex');
-      args.push('--rc', `--rc-addr=127.0.0.1:${rcPort}`, `--rc-user=${rcUser}`, `--rc-pass=${rcPass}`);
+      args.push('--rc', `--rc-addr=127.0.0.1:${rcPort}`);
+      rcEnv.RCLONE_RC_USER = rcUser; rcEnv.RCLONE_RC_PASS = rcPass;
       rc = { url: `http://127.0.0.1:${rcPort}`, auth: 'Basic ' + Buffer.from(`${rcUser}:${rcPass}`).toString('base64') };
     }
     this.log('Mounting with rclone at', mountPoint, comCache ? '(with disk cache)' : '(direct upload, short cache only for read/write opens)');
     const proc = spawn(rcloneBin || this._resolveRclone(), args, {
       stdio: ['ignore', 'pipe', 'pipe'],
-      env: { ...process.env, TMPDIR: tmpRclone, TEMP: tmpRclone, TMP: tmpRclone },
+      // Secrets (bearer token, rc password) travel via the environment, never via argv.
+      env: { ...process.env, TMPDIR: tmpRclone, TEMP: tmpRclone, TMP: tmpRclone, RCLONE_WEBDAV_BEARER_TOKEN: token, ...rcEnv },
     });
     this.proc = proc;
     this.rc = rc;
