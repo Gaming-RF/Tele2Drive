@@ -483,6 +483,7 @@ async function checarAtualizacao(forcar = false, botao = null) {
   const r = await chamar(botao, 'verificarAtualizacao', forcar);
   if (!r) return;
   mostrarAtualizacao(r);
+  if (forcar && r.disponivel) { const caixa = $('avisoAtualizacao'); if (caixa && typeof caixa.scrollIntoView === 'function') caixa.scrollIntoView({ behavior: 'smooth', block: 'nearest' }); }
   if (forcar && !r.disponivel) toast(`You are on the latest version (v${r.atual}).`);
 }
 $('btChecarAtualizacao').onclick = () => checarAtualizacao(true, $('btChecarAtualizacao'));

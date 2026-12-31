@@ -23,12 +23,6 @@
 </header>
 
 <main>
-  <!-- Shown only when GitHub has a release newer than this build (checked at most once an hour). -->
-  <div class="aviso atualizacao oculto" id="avisoAtualizacao">
-    <span id="txtAtualizacao"></span>
-    <button class="prim" id="btBaixarAtualizacao">Download</button>
-    <button class="sec" id="btIgnorarAtualizacao">Skip this version</button>
-  </div>
   <!-- Login: QR Code or phone -->
   <section id="telaLogin" class="tela oculto">
     <h1>Sign in to <span class="neon">Telegram</span></h1>
@@ -261,6 +255,13 @@
     <h1>Log</h1>
     <pre id="log" class="log"></pre>
   </section>
+
+  <!-- Shown only when GitHub has a release newer than this build (checked at most once an hour). -->
+  <div class="aviso atualizacao oculto" id="avisoAtualizacao">
+    <span id="txtAtualizacao"></span>
+    <button class="prim" id="btBaixarAtualizacao">Download</button>
+    <button class="sec" id="btIgnorarAtualizacao">Skip this version</button>
+  </div>
 
   <div id="toast" class="toast oculto"></div>
 </main>
