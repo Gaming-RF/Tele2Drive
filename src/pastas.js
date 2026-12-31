@@ -14,6 +14,10 @@ const { nomeSeguro, chaveDaParte, PASTA_RAIZ } = require('./sync');
 
 const ESPERA_LEGENDA = 10 * 60 * 1000; // arquivos enviados pela unidade de outro PC: espera o índice dele chegar
 const tag = (pt) => chaveDaParte(pt) || 'tdc:' + pt.msgId;
+// Creator tag appended to folder-channel titles while the vault key is active: when the
+// same folder is (re)created from several machines, the tag says which machine owns the
+// channel — the mount and the rename-sync strip it, so it never shows as part of a name.
+const DEVTAG = /~[0-9a-f]{4}$/;
 
 class Pastas {
   /** @param {import('./engine').Engine} engine */
@@ -65,7 +69,7 @@ class Pastas {
         this.log(`Folder "${baseOf(top)}" linked again to channel "${antiga.title}".`);
         return antiga;
       }
-      const titulo = baseOf(top);
+      const titulo = this.tg.chave ? `${baseOf(top)}~${this._devTag()}` : baseOf(top);
       const ref = await this.tg.criarCanal(titulo);
       const e = { path: top, title: titulo, ref, lastId: 0, at: Date.now() };
       this.mapa()[k] = e;
@@ -80,13 +84,21 @@ class Pastas {
   // ---------- ganchos da unidade (webdav) ----------
   aoCriarPasta(p) { const t = this.topo(p); if (t) { this.pendentes.add(t); this._agendar(); } }
 
+  /** Stable 4-hex machine tag, minted once per index (shared with every machine that
+   *  syncs this index, so they agree on which channels were created from where). */
+  _devTag() {
+    const m = (this.index.meta.device = this.index.meta.device || {});
+    if (!m.tag) { m.tag = require('crypto').randomBytes(2).toString('hex'); this.index.changed(); }
+    return m.tag;
+  }
+
   aoMover(from, to, copia) {
     const deTop = this.topo(from), paraTop = this.topo(to);
     const e = this.entrada(deTop);
     if (!copia && e && norm(from) === deTop) {
       if (paraTop && norm(to) === paraTop) { // pasta da raiz renomeada -> renomeia o canal
         delete this.mapa()[keyOf(deTop)];
-        e.path = paraTop; e.title = baseOf(paraTop); e.at = Date.now();
+        e.path = paraTop; e.title = baseOf(paraTop) + (this.tg.chave ? '~' + this._devTag() : ''); e.at = Date.now();
         this.mapa()[keyOf(paraTop)] = e;
         this.index.changed();
         if (!e.off) this.tg.renomearCanal(e.ref, e.title).then(() => this.log(`Channel renamed to "${e.title}".`)).catch((x) => this.log('Could not rename the channel:', x.errorMessage || x.message));
@@ -298,7 +310,7 @@ class Pastas {
           continue;
         }
         if (e.off || c.title === e.title) continue;
-        const novo = '/' + nomeSeguro(c.title, 'Channel');
+        const novo = '/' + nomeSeguro(String(c.title).replace(DEVTAG, ''), 'Channel');
         if (keyOf(novo) !== keyOf(e.path) && !this.index.get(novo) && this.index.get(e.path)) {
           this.index.move(e.path, novo);
           delete this.mapa()[keyOf(e.path)];
@@ -311,7 +323,7 @@ class Pastas {
         continue;
       }
       if (chats['c' + c.id] && chats['c' + c.id].on) continue; // já vem pela aba Sincronizar (\Telegram)
-      let p = '/' + nomeSeguro(c.title, 'Channel');
+      let p = '/' + nomeSeguro(String(c.title).replace(DEVTAG, ''), 'Channel');
       const dePartes = usados.get(String(c.id)); // caminhos cujas partes já vivem neste canal
       if (dePartes && !dePartes.has(keyOf(p))) { // contêiner de outra pasta: criar uma pasta aqui seria um duplicado-fantasma
         if (!this._avisados) this._avisados = new Set();
