@@ -630,7 +630,18 @@ class TelegramStorage {
     const envio = this.novoEnvio({ nome: INDEX_FILE_NAME, tamanho: buf.length });
     for (let o = 0; o < buf.length; o += UP_PARTE) await envio.escrever(buf.subarray(o, o + UP_PARTE));
     const { msgId } = await envio.concluir(`${CHANNEL_MARK} index rev ${json.rev}`);
-    try { await this.client.invoke(new Api.messages.UpdatePinnedMessage({ peer: this.peer, id: msgId, silent: true })); } catch {}
+    // Every pin move leaves a service notice in the channel (MessageActionPinMessage): it
+    // counts toward the same message-slot ceiling as the file parts, and an idle app re-pins
+    // its snapshot every minute or two — one production channel accumulated 1027 of them.
+    // The notice id comes back in the update response, so delete it right here, best effort:
+    // a failed delete costs exactly one notice, and `cli.js limpar --pins` sweeps whatever
+    // accumulates anyway. If the pin itself failed there is no notice to remove.
+    try {
+      const upd = await this.client.invoke(new Api.messages.UpdatePinnedMessage({ peer: this.peer, id: msgId, silent: true }));
+      const novos = ((upd && upd.affectedMessages && upd.affectedMessages.newMsgs) || []).map(Number);
+      const servico = novos.find((id) => id !== msgId);
+      if (servico) await this.deleteMessages([servico]);
+    } catch {}
     return msgId;
   }
 
