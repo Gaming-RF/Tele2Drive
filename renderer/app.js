@@ -213,7 +213,11 @@ $('letra').addEventListener('focus', () => api.letras());
 
 let pastaCacheEscolhida; // undefined = unchanged; '' = default
 const modoEscolhido = () => (document.querySelector('input[name=modoEnvio]:checked') || {}).value || 'direto';
-const atualizaModo = () => $('lblCache').classList.toggle('oculto', modoEscolhido() !== 'cache');
+const atualizaModo = () => {
+  const cache = modoEscolhido() === 'cache';
+  $('lblCache').classList.toggle('oculto', !cache);
+  $('acoesCache').classList.toggle('oculto', !cache);
+};
 document.querySelectorAll('input[name=modoEnvio]').forEach((r) => r.addEventListener('change', atualizaModo));
 async function carregarOpcoes() {
   const o = await chamar(null, 'opcoes');
@@ -336,6 +340,19 @@ $('btCifraTrocar').onclick = async () => {
 $('btBackup').onclick = async () => { if (await chamar($('btBackup'), 'backup')) toast('Index saved to the channel.'); };
 $('btDados').onclick = () => api.abrirDados();
 $('btLimparPrevias').onclick = async () => { if (await chamar($('btLimparPrevias'), 'limparPrevias')) toast('Read cache cleared.'); };
+$('btLimparCache').onclick = async () => {
+  const r = await chamar($('btLimparCache'), 'limparCacheDisco');
+  if (!r) return;
+  if (r.erro) return toast('Could not clean upload cache: ' + r.erro, true);
+  const fmt = (b) => b >= 1073741824 ? (b / 1073741824).toFixed(1) + ' GB' : (b / 1048576).toFixed(1) + ' MB';
+  const notas = [];
+  if (r.mantidas) notas.push(`${r.mantidas} folder(s) kept (unfinished uploads)`);
+  if (r.incertas) notas.push(`${r.incertas} folder(s) kept (unverified)`);
+  if (r.apagados) toast(`Upload cache deleted (${fmt(r.bytes)}).` + (notas.length ? ' ' + notas.join('; ') + '.' : ''));
+  else if (notas.length) toast('Nothing deleted: ' + notas.join('; ') + '.', true);
+  else if (r.emUso) toast('Old upload cache is empty. Unmount first to clear the active mount cache.');
+  else toast('Upload cache is already empty.');
+};
 $('btSair').onclick = async () => {
   if (!confirm('Sign out? The drive will be unmounted. The files stay in the Telegram channel.')) return;
   await chamar($('btSair'), 'sair');

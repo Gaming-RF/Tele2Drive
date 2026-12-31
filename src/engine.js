@@ -753,7 +753,22 @@ class Engine {
       if (total.mantidas) this.log(`${total.mantidas} old cache folder(s) have unfinished uploads; kept on disk.`);
       if (total.incertas) this.log(`${total.incertas} old cache folder(s) could not be verified safely; kept on disk.`);
       await fs.promises.rm(path.join(this.dataDir, 'temp'), { recursive: true, force: true }).catch(() => {});
-    } catch (e) { this.log('Could not clean the old cache:', e.message); }
+      return { ...total, emUso: !!emUso };
+    } catch (e) {
+      this.log('Could not clean the old cache:', e.message);
+      return { apagados: 0, bytes: 0, mantidas: 0, incertas: 0, emUso: !!emUso, erro: e.message };
+    }
+  }
+
+  /** Safely deletes disposable rclone upload-cache folders (never touching dirty/unverified folders or the active mount). */
+  async limparCacheDisco() {
+    const emUso = (this.mounter.mode === 'rclone' || this.mounter.mode === 'nfs') && this.config.modoEnvio === 'cache';
+    const r = await this._limparDisco(emUso);
+    if (!r.apagados && !r.mantidas && !r.incertas && !r.erro) {
+      this.log(emUso ? 'Old upload cache is already empty (active mount cache kept while mounted).' : 'Upload cache is already empty.');
+    }
+    this._emit();
+    return r;
   }
 
   async unmount() {
