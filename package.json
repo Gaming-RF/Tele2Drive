@@ -54,18 +54,8 @@
       "category": "public.app-category.utilities",
       "identity": null,
       "target": [
-        {
-          "target": "dmg",
-          "arch": [
-            "arm64"
-          ]
-        },
-        {
-          "target": "zip",
-          "arch": [
-            "arm64"
-          ]
-        }
+        { "target": "dmg", "arch": ["arm64"] },
+        { "target": "zip", "arch": ["arm64"] }
       ],
       "artifactName": "Tele2Drive-Mac-${version}-${arch}.${ext}"
     },

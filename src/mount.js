@@ -236,8 +236,9 @@ class Mounter {
     const args = [
       'mount', ':webdav:', `${letter}:`,
       `--webdav-url=http://127.0.0.1:${port}/`,
-      // O token vai pelo ambiente (RCLONE_WEBDAV_BEARER_TOKEN): a linha de comando é lida por
-      // qualquer processo do usuário via /proc/<pid>/cmdline; o ambiente, só pelo próprio dono.
+      // The token travels via the environment (RCLONE_WEBDAV_BEARER_TOKEN): the command line is
+      // readable by any process of the same user through /proc/<pid>/cmdline, the environment
+      // only by its owner.
       '--webdav-vendor=other',
       `--temp-dir=${tmpRclone}`,
       // Default: direct upload. "minimal" keeps a short cache only for files opened for read and write.
@@ -280,7 +281,7 @@ class Mounter {
       windowsHide: true,
       stdio: ['ignore', 'pipe', 'pipe'],
       // Belt and braces: some rclone code paths use os.TempDir() instead of --temp-dir.
-      // Segredos (token do bearer, senha do rc) viajam pelo ambiente, nunca pelo argv.
+      // Secrets (bearer token, rc password) travel via the environment, never through argv.
       env: { ...process.env, TMPDIR: tmpRclone, TEMP: tmpRclone, TMP: tmpRclone, RCLONE_WEBDAV_BEARER_TOKEN: token, ...rcEnv },
     });
     this.proc = proc;

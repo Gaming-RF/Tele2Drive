@@ -465,8 +465,9 @@ class Engine {
   async _loadIndex(fresh) {
     let hasLocal = this.index.load();
     if (hasLocal && this.index.stats().files === 0 && this.index.stats().dirs === 0) {
-      // Индекс пуст, а резервная копия с именами есть — значит был сбой/сброс.
-      // Имена папок в Telegram не прочтёшь (он видит токены), восстанавливаемся из base, а не из канала.
+      // The index came back empty while the name-bearing local snapshot exists — the index
+      // was lost or reset. Folder titles are unreadable from Telegram (it stores tokens),
+      // so we recover from the base, not from the channel.
       const base = this._lerBase();
       if (base && ((base.nodes || []).length > 1)) {
         this.index.fromJSON(base);

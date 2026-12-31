@@ -66,7 +66,12 @@ const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'td-hardening-'));
     fs.chmodSync(f3, 0o644);
     store.load();
     store.saveNow();
-    assert.strictEqual(fs.statSync(f3).mode & 0o777, 0o600, 'indice.json must be 0600');
+    if (process.platform !== 'win32') {
+      // On Windows fs.chmodSync(0o600) does not map onto stat.mode (it reports 0o666)
+      // and the real permissions live in NTFS ACLs this assertion cannot see — found by
+      // the maintainer running npm test on Windows. The write itself stays verified above.
+      assert.strictEqual(fs.statSync(f3).mode & 0o777, 0o600, 'indice.json must be 0600');
+    }
 
     // ---- 4) rclone secrets travel via the environment, not argv ----
     if (process.platform !== 'win32') {
