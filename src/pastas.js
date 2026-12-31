@@ -250,15 +250,53 @@ class Pastas {
     return pendentes === 0;
   }
   // ---------- canais criados no celular ----------
+  /** Canal → caminhos de topo cujas partes já moram nele (contêiner, não "pasta nova"). */
+  _canaisDePartes() {
+    const m = new Map();
+    for (const nd of this.index.nodes.values()) {
+      if (nd.type !== 'file') continue;
+      const seg = String(nd.path || '').split('/').filter(Boolean)[0];
+      if (!seg) continue;
+      for (const pt of nd.parts || []) {
+        if (!pt || !pt.chat || !pt.chat.id) continue;
+        const id = String(pt.chat.id);
+        if (!m.has(id)) m.set(id, new Set());
+        m.get(id).add(keyOf('/' + seg));
+      }
+    }
+    return m;
+  }
+
   /** Procura canais privados seus: novos viram pasta; renomeados renomeiam a pasta; apagados somem da unidade. */
   async detectar() {
     const canais = await this.tg.meusCanais();
     const chats = this.index.meta.sync?.chats || {};
     const vistos = new Set();
+    const usados = this._canaisDePartes(); // canais que já guardam partes: nunca são "pasta nova"
     for (const c of canais) {
       vistos.add(String(c.id));
       const e = this.porCanal(c.id);
       if (e) {
+        // Папка-призрак: канал хранит части файлов другого пути, а его запись показывает
+        // пустой каталог рядом с настоящим. Через монтирование такую папку удалять нельзя:
+        // DELETE канала унёс бы и части. Снимаем запись на месте — каталог под tombstone,
+        // канал остаётся. Слияние возвращает запись из облачного снимка (pastas мержатся
+        // объединением по каналу, удаления в них нет), поэтому heal идемпотентен и на каждой
+        // машине; непустая папка не трогается никогда.
+        const partes = usados.get(String(c.id));
+        if (!e.off && keyOf(e.path) !== '/' && partes && !partes.has(keyOf(e.path)) &&
+            this.index.list(e.path).length === 0) {
+          if (this.index.get(e.path)) this.index.remove(e.path);
+          delete this.mapa()[keyOf(e.path)];
+          if (this.index.meta.nomesPastas) delete this.index.meta.nomesPastas[c.title];
+          this.index.changed();
+          if (!this._avisados) this._avisados = new Set();
+          if (!this._avisados.has(String(c.id))) {
+            this._avisados.add(String(c.id));
+            this.log(`Channel "${c.title}" stores parts of ${[...partes].join(', ')}: unregistered the empty folder ${e.path}, the channel itself stays.`);
+          }
+          continue;
+        }
         if (e.off || c.title === e.title) continue;
         const novo = '/' + nomeSeguro(c.title, 'Channel');
         if (keyOf(novo) !== keyOf(e.path) && !this.index.get(novo) && this.index.get(e.path)) {
@@ -274,6 +312,15 @@ class Pastas {
       }
       if (chats['c' + c.id] && chats['c' + c.id].on) continue; // já vem pela aba Sincronizar (\Telegram)
       let p = '/' + nomeSeguro(c.title, 'Channel');
+      const dePartes = usados.get(String(c.id)); // caminhos cujas partes já vivem neste canal
+      if (dePartes && !dePartes.has(keyOf(p))) { // contêiner de outra pasta: criar uma pasta aqui seria um duplicado-fantasma
+        if (!this._avisados) this._avisados = new Set();
+        if (!this._avisados.has(String(c.id))) {
+          this._avisados.add(String(c.id));
+          this.log(`Channel "${c.title}" stores parts of ${[...dePartes].join(', ')}: keeping it internal, not a folder.`);
+        }
+        continue;
+      }
       const existente = this.index.get(p);
       if (existente && existente.type !== 'dir') continue;
       const ocupada = this.entrada(p);
