@@ -275,9 +275,11 @@ class Engine {
   desbloquearCifra(senha) {
     if (!this.index.meta.cifra) throw new Error('No encrypted files in this account.');
     this._guardarChave(cifra.abrirCofre(this.index.meta.cifra, senha));
+    this._cofreBloqueado = false;
     this.saveConfig(this.config);
     this.log('Encryption password accepted: the encrypted files open on this computer now.');
     this._emit();
+    this.buscarMudancas().catch(() => {});
     return this._cifraInfo();
   }
 
@@ -482,9 +484,12 @@ class Engine {
     try {
       const remoto = await this.tg.findLatestIndex(hasLocal ? this.config.lastBackupMsgId : null);
       if (remoto && !remoto.igual) {
-        if (!hasLocal && remoto.cifrado) { // the only snapshot is encrypted: this machine needs the password first
+        if (!hasLocal && remoto.cifrado) { // the only snapshot is encrypted: keep vault metadata so unlock works, do not advance lastBackupMsgId
           this._cofreBloqueado = true;
-          this.config.lastBackupMsgId = remoto.msgId; this.saveConfig(this.config);
+          if (remoto.vault && JSON.stringify(this.index.meta.cifra) !== JSON.stringify(remoto.vault)) {
+            this.index.meta.cifra = remoto.vault;
+            this.index.saveNow();
+          }
           this.log('Index snapshot in the channel is encrypted: enter the password to restore it.');
         } else if (!hasLocal) {
           this.index.fromJSON(remoto.data);
@@ -508,12 +513,15 @@ class Engine {
   /** Junta o índice que outro computador salvou no canal com o deste computador. */
   _aplicarRemoto(remoto) {
     this._cofreBloqueado = !!remoto.cifrado;
-    if (this.config.lastBackupMsgId && remoto.msgId <= this.config.lastBackupMsgId) return;
-    if (remoto.cifrado) { // encrypted snapshot this machine cannot open yet: note the position, do not merge a phantom
-      this.config.lastBackupMsgId = remoto.msgId; this.saveConfig(this.config);
+    if (remoto.cifrado) { // encrypted snapshot this machine cannot open yet: keep vault metadata, do not advance lastBackupMsgId
+      if (remoto.vault && JSON.stringify(this.index.meta.cifra) !== JSON.stringify(remoto.vault)) {
+        this.index.meta.cifra = remoto.vault;
+        this.index.saveNow();
+      }
       this.log('Index snapshot in the channel is encrypted: unlock the vault to merge it.');
       return;
     }
+    if (this.config.lastBackupMsgId && remoto.msgId <= this.config.lastBackupMsgId) return;
     const prevParts = [];
     for (const n of this.index.nodes.values()) {
       if (n.type === 'file') for (const pt of n.parts || []) if (!pt.chat || pt.dono) prevParts.push(pt);
