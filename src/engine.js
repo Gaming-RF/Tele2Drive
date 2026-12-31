@@ -66,6 +66,10 @@ class Engine {
     this.status = this.config.session && this._api() ? 'reconectando' : 'desconectado';
     this._backupTimer = null;
     this._backingUp = false;
+    // true while the newest channel snapshot is encrypted and this machine cannot
+    // decrypt it: reads show the locked-vault placeholder and the WebDAV layer
+    // refuses plaintext uploads (see the cofreBloqueado hook in src/webdav.js).
+    this._cofreBloqueado = false;
     this._filaRclone = [];
     this._filaTimer = null;
     this.index.onChange = () => { this._scheduleBackup(); this._emit(); };
@@ -478,7 +482,11 @@ class Engine {
     try {
       const remoto = await this.tg.findLatestIndex(hasLocal ? this.config.lastBackupMsgId : null);
       if (remoto && !remoto.igual) {
-        if (!hasLocal) {
+        if (!hasLocal && remoto.cifrado) { // the only snapshot is encrypted: this machine needs the password first
+          this._cofreBloqueado = true;
+          this.config.lastBackupMsgId = remoto.msgId; this.saveConfig(this.config);
+          this.log('Index snapshot in the channel is encrypted: enter the password to restore it.');
+        } else if (!hasLocal) {
           this.index.fromJSON(remoto.data);
           this.index.saveNow();
           this._gravarBase(remoto.data);
@@ -499,7 +507,13 @@ class Engine {
 
   /** Junta o índice que outro computador salvou no canal com o deste computador. */
   _aplicarRemoto(remoto) {
+    this._cofreBloqueado = !!remoto.cifrado;
     if (this.config.lastBackupMsgId && remoto.msgId <= this.config.lastBackupMsgId) return;
+    if (remoto.cifrado) { // encrypted snapshot this machine cannot open yet: note the position, do not merge a phantom
+      this.config.lastBackupMsgId = remoto.msgId; this.saveConfig(this.config);
+      this.log('Index snapshot in the channel is encrypted: unlock the vault to merge it.');
+      return;
+    }
     const prevParts = [];
     for (const n of this.index.nodes.values()) {
       if (n.type === 'file') for (const pt of n.parts || []) if (!pt.chat || pt.dono) prevParts.push(pt);
@@ -701,7 +715,7 @@ class Engine {
     const pa = this.pastas;
     this.server = new DriveServer({
       index: this.index, storage: this.tg, token: this.token, log: this.log, onActivity: () => this._emit(),
-      ganchos: { chaveCifra: () => (this.config.cifrar && this.tg && this.tg.chave) || null, podeAbrirCifrado: () => !!(this.tg && this.tg.chave), canalPara: (p) => pa.canalPara(p), aoCriarPasta: (p) => pa.aoCriarPasta(p), aoMover: (a, b, c) => pa.aoMover(a, b, c), antesDeApagar: (p) => pa.antesDeApagar(p), aoListar: (arqs) => { if (this.tg) this.tg.preaquecer(arqs); this.miniaturas.priorizar(arqs); } },
+      ganchos: { chaveCifra: () => (this.config.cifrar && this.tg && this.tg.chave) || null, podeAbrirCifrado: () => !!(this.tg && this.tg.chave), cofreBloqueado: () => this._cofreBloqueado, canalPara: (p) => pa.canalPara(p), aoCriarPasta: (p) => pa.aoCriarPasta(p), aoMover: (a, b, c) => pa.aoMover(a, b, c), antesDeApagar: (p) => pa.antesDeApagar(p), aoListar: (arqs) => { if (this.tg) this.tg.preaquecer(arqs); this.miniaturas.priorizar(arqs); } },
     });
     await this.server.listen(0);
     this.log('Local server ready on port', this.server.port);
