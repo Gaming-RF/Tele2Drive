@@ -155,7 +155,8 @@ class Mounter {
     const args = [
       'nfsmount', ':webdav:', mountPoint,
       `--webdav-url=http://127.0.0.1:${port}/`,
-      `--webdav-bearer-token=${token}`,
+      // The token travels via the environment (RCLONE_WEBDAV_BEARER_TOKEN): the command line is
+      // readable by any process of the user via /proc/<pid>/cmdline; the environment, only by its owner.
       '--webdav-vendor=other',
       `--temp-dir=${tmpRclone}`,
       ...cacheFlags,
@@ -184,7 +185,8 @@ class Mounter {
     this.log('Mounting with rclone nfsmount at', mountPoint, comCache ? '(with disk cache)' : '(write cache, reads stream from Telegram)');
     const proc = spawn(this.rclonePath, args, {
       stdio: ['ignore', 'pipe', 'pipe'],
-      env: { ...process.env, TMPDIR: tmpRclone, TEMP: tmpRclone, TMP: tmpRclone },
+      // Secrets (bearer token) travel via the environment, never via argv.
+      env: { ...process.env, TMPDIR: tmpRclone, TEMP: tmpRclone, TMP: tmpRclone, RCLONE_WEBDAV_BEARER_TOKEN: token },
     });
     this.proc = proc;
     this._pendingMount = mountPoint;

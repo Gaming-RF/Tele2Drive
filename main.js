@@ -10,6 +10,7 @@ const mac = process.platform === 'darwin';
 const linux = process.platform === 'linux';
 const pasta = mac || linux;
 const { winfspInstalled } = require(mac ? './src/mount-mac' : linux ? './src/mount-linux' : './src/mount');
+const { chaveLocal } = require('./src/chave-local');
 const atualizacao = require('./src/atualizacao');
 
 if (linux) {
@@ -53,23 +54,16 @@ function registrar(line) {
   try { fs.appendFileSync(arqRegistro, line + '\r\n'); } catch {}
 }
 
-function chaveLocal() {
-  const p = path.join(dataDir, 'chave-local.bin');
-  try { const k = fs.readFileSync(p); if (k.length === 32) return k; } catch {}
-  const k = crypto.randomBytes(32);
-  fs.writeFileSync(p, k);
-  return k;
-}
 function cifrarSegredo(v) {
   if (safeStorage.isEncryptionAvailable()) return safeStorage.encryptString(v).toString('base64');
-  const iv = crypto.randomBytes(12), c = crypto.createCipheriv('aes-256-gcm', chaveLocal(), iv);
+  const iv = crypto.randomBytes(12), c = crypto.createCipheriv('aes-256-gcm', chaveLocal(dataDir), iv);
   const d = Buffer.concat([c.update(v, 'utf8'), c.final()]);
   return 'l1:' + Buffer.concat([iv, c.getAuthTag(), d]).toString('base64');
 }
 function decifrarSegredo(enc) {
   if (enc.startsWith('l1:')) {
     const b = Buffer.from(enc.slice(3), 'base64');
-    const d = crypto.createDecipheriv('aes-256-gcm', chaveLocal(), b.subarray(0, 12));
+    const d = crypto.createDecipheriv('aes-256-gcm', chaveLocal(dataDir), b.subarray(0, 12));
     d.setAuthTag(b.subarray(12, 28));
     return Buffer.concat([d.update(b.subarray(28)), d.final()]).toString('utf8');
   }
