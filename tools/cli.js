@@ -8,6 +8,8 @@
 //   node tools/cli.js peek [--id ID] [--limit N]        — show recent messages of a storage
 //   node tools/cli.js drop --ids ID[,ID] --apply        — delete exactly the listed channels
 //   node tools/cli.js fsck [--limit N] [--apply]        — index vs channels: holes, orphans, stale index snapshots
+//   node tools/cli.js limpar [--pins] [--about] [--id ID]     — channel hygiene: service notices, stale descriptions
+//   node tools/cli.js unadopt /path [--apply] [--with-base]   — unregister a phantom folder-channel, keep the channel
 // Options: --data DIR (defaults to the app data dir), --api '{"apiId":...,"apiHash":...}'
 // (needed only when the build has no embedded key in chave-api.dat).
 //
@@ -75,8 +77,70 @@ async function collectionChannels(client) {
   return out;
 }
 
+/**
+ * Completes the channel list with the folder registry: the dialog list of this session may
+ * not return every channel that holds our parts, and a folder-channel whose description
+ * still predates the marks is invisible to collectionChannels. Observed in production: one
+ * of seven collection channels was silently skipped until this fallback existed — every
+ * verb that walks channels must merge the registry and see the same seven.
+ */
+function comRegistro(channels, idx) {
+  const porId = new Map(channels.map((c) => [c.id, c]));
+  for (const ent of Object.values((idx.meta && idx.meta.pastas) || {})) {
+    const r = ent && ent.ref;
+    if (!r || !r.id || porId.has(String(r.id))) continue;
+    porId.set(String(r.id), { id: String(r.id), hash: String(r.hash || 0), title: ent.title || '—', viaRegistro: true });
+  }
+  return [...porId.values()];
+}
+
+/**
+ * The accessHash stored in the index or in the dialog snapshot may be stale. We are creators
+ * of these channels, so GetChannels accepts hash=0 and returns a fresh one; true when c.hash
+ * was refreshed.
+ */
+async function refreshHash(client, c) {
+  const got = await client.invoke(new Api.channels.GetChannels({ id: [new Api.InputChannel({ channelId: bigInt(c.id), accessHash: bigInt(0) })] }));
+  const ch0 = (got.chats || got.users || [])[0];
+  if (ch0 && ch0.accessHash != null) { c.hash = String(ch0.accessHash); return true; }
+  return false;
+}
+
+/**
+ * Removes a folder-channel record without touching the channel: the node becomes a tombstone
+ * and the title leaves the name map, so the folder guard (src/pastas.js) will not hand the
+ * same hex directory to this channel again. A phantom is what fsck shows when a channel
+ * stores parts that belong to ANOTHER folder's files: the registry entry keeps a directory
+ * node next to the real one, and deleting that directory through the mount would delete the
+ * channel — i.e. the parts of files that other paths still point at. Pure function, so the
+ * whole contract is testable without a Telegram session.
+ */
+function desadotar(idx, caminho, aplicar) {
+  const top = String(caminho || '').startsWith('/') ? String(caminho) : '/' + String(caminho);
+  const mapa = (idx.meta && idx.meta.pastas) || {};
+  const reg = mapa[top];
+  if (!reg) return { ok: false, motivo: 'no registry entry for this folder' };
+  const id = String((reg.ref || {}).id || '');
+  if (!id) return { ok: false, motivo: 'entry without a channel — nothing to do' };
+  const filhos = (idx.nodes || []).filter((n) => n.path !== top && n.path.startsWith(top + '/') && n.type !== 'dir');
+  if (filhos.length) return { ok: false, motivo: `the folder is not empty: ${filhos.length} file(s) inside`, filhos: filhos.slice(0, 5).map((n) => n.path) };
+  const partes = (idx.nodes || []).reduce((acc, n) => acc + ((n.parts || []).filter((p) => String((p.chat || {}).id || '') === id).length), 0);
+  const r = { ok: true, top, id, partes, titulo: reg.title || '' };
+  if (aplicar) {
+    delete mapa[top];
+    idx.nodes = (idx.nodes || []).filter((n) => n.path !== top);
+    if (!idx.meta.tombstones) idx.meta.tombstones = {};
+    idx.meta.tombstones[top.toLowerCase()] = Date.now();
+    if (idx.meta.nomesPastas && r.titulo) delete idx.meta.nomesPastas[r.titulo];
+    idx.meta.pastas = mapa;
+    r.aplicado = true;
+  }
+  return r;
+}
+
 function usage() {
   console.log('usage: cli.js storages | prune --keep ID[,ID] | prune --all [--apply] | drop --ids ID[,ID] --apply | fsck [--limit N] [--apply] |'
+    + ' limpar [--pins] [--about] [--id ID] [--apply] | unadopt /path [--apply] [--with-base] |'
     + ' peek [--id ID] [--limit N] [--data DIR] [--api JSON]');
 }
 
@@ -94,6 +158,9 @@ async function main() {
   }
   if (cmd === 'drop' && !optVal('--ids')) {
     throw new Error('drop needs explicit --ids ID[,ID]');
+  }
+  if (cmd === 'unadopt' && !argv.slice(1).find((a) => !a.startsWith('--'))) {
+    throw new Error('unadopt needs an explicit folder path, e.g. unadopt /8ca17550b4b3');
   }
 
   const dir = optVal('--data') || dataDir();
@@ -135,6 +202,89 @@ async function main() {
         console.log('   ', m.id, doc, m.date ? (m.date instanceof Date ? m.date.toISOString() : new Date(Number(m.date) * 1000).toISOString()) : '');
       }
     }
+  } else if (cmd === 'limpar') {
+    // Channel hygiene. Every pin and every TTL change leaves a service notice in the channel;
+    // the notices compete with the parts for the same message-slot ceiling, and an idle app
+    // re-pins its index snapshot every minute or two — left alone, one channel accumulated
+    // 1027 of them in production before the first sweep. Descriptions written by older builds
+    // also advertise the app where the anonymous mode promised it would not.
+    let idxL = { meta: {} };
+    try { idxL = JSON.parse(fs.readFileSync(path.join(dir, 'indice.json'), 'utf8')); } catch {}
+    const oldBrand = /tele2drive/i;
+    const serviceNotice = (m) => m.className === 'MessageService' && m.action &&
+      (m.action.className === 'MessageActionPinMessage' || m.action.className === 'MessageActionSetMessagesTTL');
+    for (const c of comRegistro(channels, idxL)) {
+      if (optVal('--id') && !String(c.id).startsWith(optVal('--id'))) continue;
+      const ch = () => new Api.InputChannel({ channelId: bigInt(c.id), accessHash: bigInt(c.hash || 0) });
+      let about = '', ttl = 0, leu = false;
+      for (let tenta = 0; tenta < 2 && !leu; tenta++) {
+        try {
+          const full = await client.invoke(new Api.channels.GetFullChannel({ channel: ch() }));
+          about = (full.fullChat && full.fullChat.about) || '';
+          ttl = (full.fullChat && full.fullChat.ttlPeriod) || 0; // TTL 0 = no auto-delete: it must stay 0 in a backup collection
+          leu = true;
+        } catch (e) {
+          if (tenta === 1 || !(await refreshHash(client, c).catch(() => false))) {
+            console.log(c.id, c.title + (c.viaRegistro ? ' [from registry]' : ''), '— not reachable with this session: ' + (e.errorMessage || e.message));
+            break;
+          }
+        }
+      }
+      if (!leu) continue;
+      let servicos = [];
+      if (flag('--pins')) {
+        try {
+          for await (const m of client.iterMessages(ch(), { limit: 10000 })) if (serviceNotice(m)) servicos.push(m.id);
+        } catch (e) { console.log(c.id, c.title, '— message scan failed:', (e.errorMessage || e.message)); continue; }
+      }
+      console.log(c.id, c.title + (c.viaRegistro ? ' [from registry]' : ''), '—',
+        oldBrand.test(about) ? `description still carries the old brand ${JSON.stringify(about.slice(0, 48))}` : 'description clean',
+        `| TTL ${ttl}`, flag('--pins') ? `| service notices to delete: ${servicos.length}` : '');
+      if (oldBrand.test(about) && flag('--about')) {
+        // A channel that comes from the folder registry IS a folder-channel, so the folder tag
+        // belongs in its description even when the old text never carried one.
+        const novo = ('Do not delete the messages here. ' + ANON_MARK
+          + (about.includes('#teledisco-pasta') || c.viaRegistro ? ' #teledisco-pasta' : '')).slice(0, 255);
+        if (!apply) console.log('   description would become', JSON.stringify(novo));
+        // channels.editAbout does not exist in the current schema — the working method is
+        // messages.editChatAbout (channels.EditAbout's old CRC answers INPUT_METHOD_INVALID).
+        else {
+          await client.invoke(new Api.messages.EditChatAbout({ peer: new Api.InputPeerChannel({ channelId: bigInt(c.id), accessHash: bigInt(c.hash || 0) }), about: novo }));
+          console.log('   description replaced with', JSON.stringify(novo));
+        }
+      }
+      if (servicos.length && flag('--pins')) {
+        if (!apply) console.log('   ids:', servicos.slice(0, 15).join(',') + (servicos.length > 15 ? ` …and ${servicos.length - 15} more` : ''));
+        else {
+          for (let i = 0; i < servicos.length; i += 100) {
+            await client.invoke(new Api.channels.DeleteMessages({ channel: ch(), id: servicos.slice(i, i + 100) }));
+          }
+          console.log('   service notices deleted');
+        }
+      }
+    }
+  } else if (cmd === 'unadopt') {
+    const fich = path.join(dir, 'indice.json');
+    const idx = JSON.parse(fs.readFileSync(fich, 'utf8'));
+    const r = desadotar(idx, argv.slice(1).find((a) => !a.startsWith('--')), apply);
+    if (!r.ok) throw new Error('unadopt: ' + r.motivo + (r.filhos ? ': ' + r.filhos.join(' ') : ''));
+    if (!apply) console.log(`${r.top}: channel ${r.id} holds ${r.partes} part(s) of other files — record and directory would go, the channel stays (--apply)`);
+    else {
+      // indice-base.json is the three-way merge ancestor (src/sync.js): clearing the entry there
+      // too would make the merge see the phantom as an ADDITION from the cloud side and
+      // resurrect it. Default touches the working index only; --with-base cleans the ancestor
+      // as well (use it once the phantom is gone from the cloud snapshot too).
+      const arquivos = flag('--with-base') ? [fich, path.join(dir, 'indice-base.json')] : [fich];
+      for (const f of arquivos) {
+        if (!fs.existsSync(f)) continue;
+        const t = f + '.tmp';
+        fs.writeFileSync(t, JSON.stringify(idx));
+        fs.renameSync(t, f);
+        console.log('   wrote', path.basename(f));
+      }
+      console.log(`   ${r.top}: record removed, directory tombstoned, title ${r.titulo} out of use; channel ${r.id} keeps holding the parts that reference it`);
+      console.log('   ancestor (indice-base) untouched — the merge must see a deletion; the app picks it up on next start');
+    }
   } else if (cmd === 'fsck') {
     // index vs channels: holes (parts the index references but Telegram no longer has)
     // and orphans (channel messages no index node references)
@@ -155,12 +305,7 @@ async function main() {
     const lim = Number(optVal('--limit')) || 100000;
     // complete the channel list from the folder registry and from part.chat: the dialog
     // list of this session may not return every channel we hold parts in
-    const porId = new Map(channels.map((c) => [c.id, c]));
-    for (const ent of Object.values((idx.meta && idx.meta.pastas) || {})) {
-      const r = ent && ent.ref;
-      if (!r || !r.id || porId.has(String(r.id))) continue;
-      porId.set(String(r.id), { id: String(r.id), hash: String(r.hash || 0), title: ent.title || '—', viaRegistro: true });
-    }
+    const porId = new Map(comRegistro(channels, idx).map((c) => [c.id, c]));
     for (const n of idx.nodes || []) {
       for (const pt of n.parts || []) {
         const ch = pt.chat;
@@ -187,11 +332,8 @@ async function main() {
         // GetChannels accepts hash=0 and returns a fresh one
         let ok = false;
         try {
-          const got = await client.invoke(new Api.channels.GetChannels({ id: [new Api.InputChannel({ channelId: bigInt(c.id), accessHash: bigInt(0) })] }));
-          const ch0 = (got.chats || got.users || [])[0];
-          if (ch0 && ch0.accessHash != null) {
-            c.hash = String(ch0.accessHash);
-            for await (const m of client.iterMessages(new Api.InputChannel({ channelId: bigInt(c.id), accessHash: bigInt(ch0.accessHash) }), { limit: lim })) ver(m);
+          if (await refreshHash(client, c)) {
+            for await (const m of client.iterMessages(new Api.InputChannel({ channelId: bigInt(c.id), accessHash: bigInt(c.hash) }), { limit: lim })) ver(m);
             ok = true;
           }
         } catch {}
@@ -218,4 +360,8 @@ async function main() {
   await client.disconnect().catch(() => {});
 }
 
-main().catch((e) => { console.error('FATAL', e.message); process.exit(1); });
+// Exported for the offline tests: the require.main guard keeps `require('../tools/cli')` from
+// opening a Telegram session when a test only wants the pure functions.
+module.exports = { desadotar, comRegistro };
+
+if (require.main === module) main().catch((e) => { console.error('FATAL', e.message); process.exit(1); });
