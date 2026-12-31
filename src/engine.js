@@ -496,6 +496,8 @@ class Engine {
     }
     const { json, igualAoRemoto } = mesclarIndices(this._lerBase(), this.index.toJSON(), remoto.data);
     const antes = this.index.stats().files;
+    const antesArqs = new Set();
+    for (const n of this.index.nodes.values()) if (n.type === 'file') antesArqs.add(n.path);
     this.index.fromJSON(json);
     this.index.saveNow();
     this._gravarBase(remoto.data);
@@ -506,6 +508,10 @@ class Engine {
     this._carregarChave();
     const depois = this.index.stats().files;
     this.log(`Changes from another computer applied (${depois - antes >= 0 ? '+' : ''}${depois - antes} files).`);
+    if (antes - depois > 5) { // mass disappearance — log the paths: a silent -9 cost the user a nervous night
+      const sumiu = [...antesArqs].filter((p) => { const n = this.index.get(p); return !n || n.type !== 'file'; });
+      this.log(`Merge removed ${sumiu.length} files: ${sumiu.slice(0, 25).join(', ')}${sumiu.length > 25 ? ` …and ${sumiu.length - 25} more` : ''}`);
+    }
     this._emit();
   }
 

@@ -7,6 +7,7 @@
 //   node tools/cli.js prune --all --apply               — same, but the keep list is dropped on purpose
 //   node tools/cli.js peek [--id ID] [--limit N]        — show recent messages of a storage
 //   node tools/cli.js drop --ids ID[,ID] --apply        — delete exactly the listed channels
+//   node tools/cli.js fsck [--limit N] [--apply]        — index vs channels: holes, orphans, stale index snapshots
 // Options: --data DIR (defaults to the app data dir), --api '{"apiId":...,"apiHash":...}'
 // (needed only when the build has no embedded key in chave-api.dat).
 //
@@ -75,7 +76,7 @@ async function collectionChannels(client) {
 }
 
 function usage() {
-  console.log('usage: cli.js storages | prune --keep ID[,ID] | prune --all [--apply] | drop --ids ID[,ID] --apply |'
+  console.log('usage: cli.js storages | prune --keep ID[,ID] | prune --all [--apply] | drop --ids ID[,ID] --apply | fsck [--limit N] [--apply] |'
     + ' peek [--id ID] [--limit N] [--data DIR] [--api JSON]');
 }
 
@@ -133,6 +134,83 @@ async function main() {
         const doc = m.file && m.file.name ? m.file.name : (m.media && m.media._ === 'messageMediaDocument' ? 'doc' : (m.text ? JSON.stringify(String(m.text).slice(0, 40)) : '-'));
         console.log('   ', m.id, doc, m.date ? (m.date instanceof Date ? m.date.toISOString() : new Date(Number(m.date) * 1000).toISOString()) : '');
       }
+    }
+  } else if (cmd === 'fsck') {
+    // index vs channels: holes (parts the index references but Telegram no longer has)
+    // and orphans (channel messages no index node references)
+    const idx = JSON.parse(fs.readFileSync(path.join(dir, 'indice.json'), 'utf8'));
+    let cfg = {};
+    try { cfg = JSON.parse(fs.readFileSync(path.join(dir, 'config.json'), 'utf8')); } catch {}
+    const cfgUlt = cfg.lastBackupMsgId || 0;
+    const mainId = cfg.channel ? String(cfg.channel.id || cfg.channel) : '';
+    const refs = new Map(); // chatId -> Map(msgId -> path)
+    for (const n of idx.nodes || []) {
+      for (const pt of n.parts || []) {
+        const cid = String((pt.chat && pt.chat.id) || mainId); // parts without chat live in the main channel
+        if (!cid || cid === 'undefined' || cid === 'null') continue;
+        if (!refs.has(cid)) refs.set(cid, new Map());
+        refs.get(cid).set(pt.msgId, n.path);
+      }
+    }
+    const lim = Number(optVal('--limit')) || 100000;
+    // complete the channel list from the folder registry and from part.chat: the dialog
+    // list of this session may not return every channel we hold parts in
+    const porId = new Map(channels.map((c) => [c.id, c]));
+    for (const ent of Object.values((idx.meta && idx.meta.pastas) || {})) {
+      const r = ent && ent.ref;
+      if (!r || !r.id || porId.has(String(r.id))) continue;
+      porId.set(String(r.id), { id: String(r.id), hash: String(r.hash || 0), title: ent.title || '—', viaRegistro: true });
+    }
+    for (const n of idx.nodes || []) {
+      for (const pt of n.parts || []) {
+        const ch = pt.chat;
+        if (!ch || !ch.id || porId.has(String(ch.id))) continue;
+        porId.set(String(ch.id), { id: String(ch.id), hash: String(ch.hash || 0), title: n.path, viaRegistro: true });
+      }
+    }
+    for (const c of porId.values()) {
+      const meus = refs.get(c.id) || new Map();
+      const ids = new Set(); const neMedia = [];
+      const docs = new Map(); // id -> file name (to recognise index snapshots)
+      const datas = new Map(); // id -> unixtime (age decides junk vs in-flight PUT)
+      let total = 0;
+      const ver = (m) => {
+        total++; ids.add(m.id);
+        if (m.file && m.file.name) docs.set(m.id, m.file.name);
+        datas.set(m.id, m.date instanceof Date ? Math.floor(m.date.getTime() / 1000) : Number(m.date || 0));
+        if (!m.media && m.id !== cfgUlt) neMedia.push(m.id); // service notices: not counted as orphans
+      };
+      try {
+        for await (const m of client.iterMessages(new Api.InputChannel({ channelId: bigInt(c.id), accessHash: bigInt(c.hash || 0) }), { limit: lim })) ver(m);
+      } catch (e) {
+        // the accessHash stored in the index went stale: we are admins of these channels,
+        // GetChannels accepts hash=0 and returns a fresh one
+        let ok = false;
+        try {
+          const got = await client.invoke(new Api.channels.GetChannels({ id: [new Api.InputChannel({ channelId: bigInt(c.id), accessHash: bigInt(0) })] }));
+          const ch0 = (got.chats || got.users || [])[0];
+          if (ch0 && ch0.accessHash != null) {
+            c.hash = String(ch0.accessHash);
+            for await (const m of client.iterMessages(new Api.InputChannel({ channelId: bigInt(c.id), accessHash: bigInt(ch0.accessHash) }), { limit: lim })) ver(m);
+            ok = true;
+          }
+        } catch {}
+        if (!ok) { console.log(c.id, c.title, (c.viaRegistro ? ' [from registry]' : '') + ' — not reachable with this session: ' + (e.errorMessage || e.message)); continue; }
+      }
+      const buracos = [...meus].filter(([id]) => !ids.has(id));
+      const orfaos0 = [...ids].filter((id) => !meus.has(id) && id !== cfgUlt && !neMedia.includes(id));
+      const velhos = (id) => Date.now() / 1000 - (datas.get(id) || 0) > 86400; // in-flight PUTs are protected by age
+      const snaps = orfaos0.filter((id) => { const nm = docs.get(id) || ''; return /^[0-9a-f]{16}\.[a-z0-9]{2,4}$/.test(nm) ? velhos(id) : (/teledisco-indice|\.tdc$/.test(nm)); }); // hex-named orphans older than a day (unfinished PUTs) + legacy index snapshots
+      const orfaos = orfaos0.filter((id) => !snaps.includes(id));
+      console.log(c.id, c.title, `— on Telegram ${total}, in index ${meus.size}` + (cfgUlt ? ` (index snapshot #${cfgUlt})` : ''));
+      if (buracos.length) console.log('   HOLES:', buracos.slice(0, 20).map(([id, p]) => `${p}#${id}`).join(', ') + (buracos.length > 20 ? ` …and ${buracos.length - 20} more` : ''));
+      if (orfaos.length) console.log('   ORPHANS:', orfaos.slice(0, 30).map((id) => `${id}(${docs.get(id) || '?'})`).join(', ') + (orfaos.length > 30 ? ` …and ${orfaos.length - 30} more` : ''));
+      if (snaps.length) console.log('   JUNK (stale snapshots/plaintext era):', snaps.join(','), flag('--apply') ? '' : ' (--apply will delete)');
+      if (snaps.length && flag('--apply')) {
+        await client.invoke(new Api.channels.DeleteMessages({ channel: new Api.InputChannel({ channelId: bigInt(c.id), accessHash: bigInt(c.hash || 0) }), id: snaps.map(Number) }));
+        console.log('   deleted');
+      }
+      if (neMedia.length) console.log('   no attachment (service messages):', neMedia.slice(0, 10).join(','));
     }
   } else {
     usage();
