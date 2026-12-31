@@ -273,12 +273,24 @@ node tools/cli.js peek --id ID --limit 8          # recent messages of a storage
 node tools/cli.js fsck                            # index vs channels: holes, orphans, stale snapshots
 node tools/cli.js fsck --apply                    # also delete the stale index snapshots
 node tools/cli.js drop --ids ID[,ID] --apply      # delete exactly these channels
+node tools/cli.js limpar --pins --about           # per channel: service notices, stale description, TTL
+node tools/cli.js limpar --pins --about --apply   # delete the notices, replace stale descriptions
+node tools/cli.js unadopt /hexfolder              # what would go if this phantom folder-channel were unregistered
+node tools/cli.js unadopt /hexfolder --apply      # drop registry+node; the channel keeps the parts other paths point at
 npm run cli -- storages                           # same via npm
 ```
 
 - Deletion is permanent: `DeleteChannel` removes the channel together with its uploaded files.
   Everything defaults to a dry-run; only `--apply` deletes, and `prune` refuses to run without
   an explicit `--keep` or `--all`.
+- **Channel hygiene:** every pin and every TTL change leaves a service notice in the channel,
+  and they count toward the same message-slot ceiling as the file parts — an idle app re-pins
+  its index snapshot every minute or two, and left alone one production channel accumulated
+  1027 notices. `limpar --pins` sweeps them; `--about` replaces descriptions still carrying an
+  older brand with the neutral marked text, and reports each channel's TTL (auto-delete must
+  stay 0 in a backup collection). `unadopt` untangles a folder-channel whose channel stores
+  parts belonging to another folder: the directory entry goes (as a tombstone), the channel
+  and the referenced parts stay.
 - **Session format:** the CLI reads `config.json` without Electron, so it supports only the
   `l1:` session format (Linux service: key from a systemd credential or `chave-local.bin`).
   On Windows the session is encrypted with Electron safeStorage
